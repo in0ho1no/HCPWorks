@@ -2,6 +2,7 @@ import * as assert from 'assert';
 import { JSDOM, VirtualConsole, DOMWindow } from 'jsdom';
 import { SvgContent } from '../svg_content';
 import { TableData } from '../parse/file_parse';
+import { SvgFigureLines } from '../render/svg_figure_line';
 
 /**
  * Webview の生成HTMLを jsdom 上で実行し、実際の挙動を検証するためのテスト
@@ -89,14 +90,15 @@ interface WebviewHarness {
  *
  * @param options.tables - 表データ(省略時は表なし)
  * @param options.previousState - 読み込み時に getState が返す値
+ * @param options.svg - 表示するSVG(省略時は接続線を持たない最小のSVG)
  */
 function createWebview(
-  options: { tables?: TableData[]; previousState?: unknown; name?: string } = {}
+  options: { tables?: TableData[]; previousState?: unknown; name?: string; svg?: string } = {}
 ): WebviewHarness {
   const content = new SvgContent()
     .setName(options.name ?? SAMPLE_MODULE)
     .setSourcePath(SAMPLE_SOURCE)
-    .setSvgContent(SAMPLE_SVG);
+    .setSvgContent(options.svg ?? SAMPLE_SVG);
   if (options.tables) {
     content.setTables(options.tables);
   }
@@ -920,5 +922,334 @@ suite('SvgContent - Webview runtime - exportImage', () => {
     assert.deepStrictEqual(plain(harness.posted), [
       { command: 'exportImageResult', requestId: 'r1', error: 'SVG element not found.' },
     ]);
+  });
+});
+
+/** 線分の両端座標 [開始X, 開始Y, 終了X, 終了Y](SVG座標) */
+type WireSegment = [number, number, number, number];
+
+/**
+ * 接続線だけを持つチャートを組み立てる
+ *
+ * 本体と同じ組み立てを使うことで、線分グループの書式を変えてもテストが追従する。
+ *
+ * @param wires - 線の番号 → その線を構成する線分
+ */
+function wireChart(wires: Record<number, WireSegment[]>): string {
+  const groups = Object.entries(wires).map(([wireId, segments]) =>
+    segments.map(([startX, startY, endX, endY]) =>
+      SvgFigureLines.wireSegmentGroup(
+        Number(wireId), startX, startY, endX, endY,
+        SvgFigureLines.svgLine(startX, startY, endX, endY, '0072B2')
+      )
+    ).join('')
+  ).join('');
+  return `<svg width="400" height="300">${groups}</svg>`;
+}
+
+/** ポインタを指定のクライアント座標へ動かす */
+function movePointer(harness: WebviewHarness, clientX: number, clientY: number): void {
+  harness.element('svgPane').dispatchEvent(
+    new harness.window.MouseEvent('mousemove', { clientX, clientY, bubbles: true })
+  );
+}
+
+/** 強調中の接続線の番号を昇順で返す */
+function activeWires(harness: WebviewHarness): string[] {
+  const wireIds = new Set<string>();
+  harness.window.document
+    .querySelectorAll(`.${SvgContent.WIRE_ACTIVE_CLASS}`)
+    .forEach((group) => wireIds.add(group.getAttribute('data-wire') ?? ''));
+  return [...wireIds].sort();
+}
+
+/** 処理側の水平線・垂直線・データ側の水平線からなる1本の接続線 */
+const SINGLE_WIRE: Record<number, WireSegment[]> = {
+  7: [[100, 50, 200, 50], [200, 50, 200, 150], [200, 150, 300, 150]],
+};
+
+/** 許容距離の外側になる、線からの距離 */
+const OUT_OF_REACH = SvgContent.WIRE_HOVER_TOLERANCE_PX + 2;
+
+suite('SvgContent - Webview runtime - wire hover', () => {
+  let harness: WebviewHarness;
+
+  teardown(() => harness.dispose());
+
+  test('should highlight every segment of the wire near the pointer', () => {
+    harness = createWebview({ svg: wireChart(SINGLE_WIRE) });
+
+    // 水平線から2ピクセル外れた位置。線の真上でなくても拾えること
+    movePointer(harness, 150, 52);
+
+    const active = harness.window.document.querySelectorAll(`.${SvgContent.WIRE_ACTIVE_CLASS}`);
+    assert.strictEqual(active.length, 3, 'the vertical and both horizontal segments should be highlighted');
+    assert.deepStrictEqual(activeWires(harness), ['7']);
+  });
+
+  test('should not highlight a wire beyond the tolerance', () => {
+    harness = createWebview({ svg: wireChart(SINGLE_WIRE) });
+
+    movePointer(harness, 150, 50 + OUT_OF_REACH);
+
+    assert.deepStrictEqual(activeWires(harness), []);
+  });
+
+  test('should clear the highlight when the pointer leaves the chart pane', () => {
+    harness = createWebview({ svg: wireChart(SINGLE_WIRE) });
+    movePointer(harness, 150, 50);
+    assert.deepStrictEqual(activeWires(harness), ['7']);
+
+    harness.element('svgPane').dispatchEvent(new harness.window.MouseEvent('mouseleave'));
+
+    assert.deepStrictEqual(activeWires(harness), []);
+  });
+
+  test('should mark the wire by class only so that the exported image keeps its look', () => {
+    harness = createWebview({ svg: wireChart(SINGLE_WIRE) });
+    const before = harness.svgElement().outerHTML;
+
+    movePointer(harness, 150, 50);
+
+    // エクスポートはSVGを直列化して画像化する。太さを属性やインラインスタイルで変えると
+    // 強調した状態がそのまま出力画像へ写り込むため、クラス以外は触らないこと
+    const after = harness.svgElement().outerHTML;
+    assert.notStrictEqual(after, before, 'the wire should be marked');
+    assert.strictEqual(after.split(` ${SvgContent.WIRE_ACTIVE_CLASS}`).join(''), before);
+  });
+
+  test('should pick the nearest wire when the pointer comes from outside', () => {
+    // 水平線(0)を垂直線(1)が x=150 で横切る
+    harness = createWebview({ svg: wireChart({ 0: [[100, 50, 200, 50]], 1: [[150, 20, 150, 120]] }) });
+
+    // 水平線まで2、垂直線まで0
+    movePointer(harness, 150, 52);
+
+    assert.deepStrictEqual(activeWires(harness), ['1']);
+  });
+
+  test('should keep the traced wire while crossing another wire', () => {
+    harness = createWebview({ svg: wireChart({ 0: [[100, 50, 200, 50]], 1: [[150, 20, 150, 120]] }) });
+
+    // 水平線を少し外れたままなぞる。交差の前後では垂直線の方が近くなるが、移らないこと
+    for (const clientX of [120, 140, 147, 149, 150, 151, 153, 160, 180]) {
+      movePointer(harness, clientX, 52);
+      assert.deepStrictEqual(activeWires(harness), ['0'], `at x=${clientX}`);
+    }
+  });
+
+  test('should switch to the crossing wire after leaving the traced one', () => {
+    harness = createWebview({ svg: wireChart({ 0: [[100, 50, 200, 50]], 1: [[150, 20, 150, 120]] }) });
+    movePointer(harness, 120, 50);
+    movePointer(harness, 150, 50);
+    assert.deepStrictEqual(activeWires(harness), ['0']);
+
+    // 垂直線に沿って水平線から離れる
+    movePointer(harness, 150, 50 + OUT_OF_REACH);
+
+    assert.deepStrictEqual(activeWires(harness), ['1']);
+  });
+
+  test('should switch to a nearer parallel wire immediately', () => {
+    // 平行な線は交互に現れないので、なぞっている途中でも近い方へ移ってよい
+    harness = createWebview({ svg: wireChart({ 0: [[100, 50, 200, 50]], 1: [[100, 56, 200, 56]] }) });
+    movePointer(harness, 150, 51);
+    assert.deepStrictEqual(activeWires(harness), ['0']);
+
+    // 線0まで4(許容範囲内)、線1まで2
+    movePointer(harness, 150, 54);
+
+    assert.deepStrictEqual(activeWires(harness), ['1']);
+  });
+
+  test('should highlight all wires drawn on the same line', () => {
+    // 線1の水平線は、線0の水平線の x=100..160 に重なって描かれる
+    harness = createWebview({
+      svg: wireChart({ 0: [[100, 50, 200, 50]], 1: [[100, 50, 160, 50], [160, 50, 160, 120]] }),
+    });
+
+    movePointer(harness, 130, 51);
+
+    assert.deepStrictEqual(activeWires(harness), ['0', '1']);
+  });
+
+  test('should drop a wire once the pointer passes the end of the shared line', () => {
+    harness = createWebview({
+      svg: wireChart({ 0: [[100, 50, 200, 50]], 1: [[100, 50, 160, 50], [160, 50, 160, 120]] }),
+    });
+    movePointer(harness, 130, 51);
+
+    movePointer(harness, 190, 51);
+
+    assert.deepStrictEqual(activeWires(harness), ['0']);
+  });
+
+  test('should hand over to the wire that continues past a corner of the traced one', () => {
+    harness = createWebview({
+      svg: wireChart({ 0: [[100, 50, 200, 50]], 1: [[100, 50, 160, 50], [160, 50, 160, 120]] }),
+    });
+    // 線1の垂直線から入り、角を曲がって共有区間へ進む(基準は線1のまま)
+    movePointer(harness, 160, 100);
+    assert.deepStrictEqual(activeWires(harness), ['1']);
+    movePointer(harness, 140, 51);
+    assert.deepStrictEqual(activeWires(harness), ['0', '1']);
+
+    // 角を通り過ぎた直後。線1の垂直線もまだ範囲内だが、なぞっていた向きに続く線0へ移ること
+    movePointer(harness, 163, 51);
+
+    assert.deepStrictEqual(activeWires(harness), ['0']);
+  });
+
+  test('should do nothing for a chart without wires', () => {
+    harness = createWebview();
+
+    movePointer(harness, 5, 5);
+
+    harness.assertNoErrors();
+    assert.deepStrictEqual(activeWires(harness), []);
+  });
+});
+
+suite('SvgContent - Webview runtime - wire hover with zoom and scroll', () => {
+  let harness: WebviewHarness;
+
+  /** チャート(SVG要素)の左上が置かれているクライアント座標 */
+  let chartOrigin: { left: number; top: number };
+
+  setup(() => {
+    harness = createWebview({ svg: wireChart(SINGLE_WIRE) });
+    chartOrigin = { left: 30, top: 60 };
+
+    // jsdom にはレイアウトが無く、表示矩形は常に 0 を返す。
+    // 実ブラウザは transform: scale() を適用した後の矩形を返すので、その値を与える。
+    // 拡大縮小の基点は左上(transform-origin: 0 0)のため、倍率を変えても左上は動かない
+    const svg = harness.svgElement();
+    svg.getBoundingClientRect = () => {
+      const scale = scaleOf();
+      return {
+        left: chartOrigin.left, top: chartOrigin.top, x: chartOrigin.left, y: chartOrigin.top,
+        width: 400 * scale, height: 300 * scale,
+        right: chartOrigin.left + 400 * scale, bottom: chartOrigin.top + 300 * scale,
+        toJSON: () => ({}),
+      };
+    };
+  });
+
+  teardown(() => harness.dispose());
+
+  /** 現在の拡大率(一度も拡大縮小していなければ等倍) */
+  function scaleOf(): number {
+    const container = harness.element('svgContainer');
+    return container.style.transform === '' ? 1 : currentScale(container);
+  }
+
+  /** SVG座標の位置へポインタを動かす(実ブラウザでその位置が表示されるクライアント座標を使う) */
+  function movePointerOnChart(x: number, y: number): void {
+    const scale = scaleOf();
+    movePointer(harness, chartOrigin.left + x * scale, chartOrigin.top + y * scale);
+  }
+
+  test('should find the wire at its displayed position when zoomed in', () => {
+    zoom(harness, 10, 'in');
+    assert.ok(Math.abs(scaleOf() - 2) < 0.001, `the chart should be shown at 2x: ${scaleOf()}`);
+
+    movePointerOnChart(150, 51);
+
+    assert.deepStrictEqual(activeWires(harness), ['7']);
+  });
+
+  test('should not find the wire at its unscaled position when zoomed in', () => {
+    zoom(harness, 10, 'in');
+
+    // 等倍なら水平線の真上になるクライアント座標。2倍表示ではそこに線は無い
+    movePointer(harness, chartOrigin.left + 150, chartOrigin.top + 50);
+
+    assert.deepStrictEqual(activeWires(harness), []);
+  });
+
+  test('should find the wire at its displayed position when zoomed out', () => {
+    zoom(harness, 5, 'out');
+    assert.ok(Math.abs(scaleOf() - 0.5) < 0.001, `the chart should be shown at 0.5x: ${scaleOf()}`);
+
+    movePointerOnChart(150, 51);
+
+    assert.deepStrictEqual(activeWires(harness), ['7']);
+  });
+
+  test('should keep the reach in screen pixels when zoomed in', () => {
+    // 線から3離れた位置。等倍では画面上も3ピクセルなので届く
+    movePointerOnChart(150, 53);
+    assert.deepStrictEqual(activeWires(harness), ['7']);
+
+    // 2倍では画面上6ピクセル離れるので届かない
+    zoom(harness, 10, 'in');
+    movePointerOnChart(150, 53);
+
+    assert.deepStrictEqual(activeWires(harness), []);
+  });
+
+  test('should keep the reach in screen pixels when zoomed out', () => {
+    // 線から7離れた位置。等倍では届かない
+    movePointerOnChart(150, 57);
+    assert.deepStrictEqual(activeWires(harness), []);
+
+    // 0.5倍では画面上3.5ピクセルなので届く
+    zoom(harness, 5, 'out');
+    movePointerOnChart(150, 57);
+
+    assert.deepStrictEqual(activeWires(harness), ['7']);
+  });
+
+  test('should keep a minimum reach so that the thickened line itself stays in reach', () => {
+    zoom(harness, 40, 'in');
+    assert.ok(scaleOf() > 4, `the chart should be zoomed in far: ${scaleOf()}`);
+
+    // 画面ピクセル基準だけだと 4/5 = 0.8 までしか届かず、強調で太くなった線の縁で外れる
+    movePointerOnChart(150, 51.5);
+
+    assert.deepStrictEqual(activeWires(harness), ['7']);
+  });
+
+  test('should follow the chart when it is scrolled under a resting pointer', () => {
+    movePointerOnChart(150, 50);
+    assert.deepStrictEqual(activeWires(harness), ['7']);
+
+    // スクロールするとチャートだけが動き、ポインタの下から線が居なくなる
+    chartOrigin = { left: chartOrigin.left, top: chartOrigin.top - 100 };
+    harness.element('svgPane').dispatchEvent(new harness.window.Event('scroll'));
+
+    assert.deepStrictEqual(activeWires(harness), []);
+  });
+
+  test('should follow the zoom under a resting pointer', () => {
+    movePointerOnChart(150, 50);
+    assert.deepStrictEqual(activeWires(harness), ['7']);
+
+    // ポインタを動かさずに拡大する。左上基点で広がるため線はポインタの下から離れる
+    zoom(harness, 10, 'in');
+
+    assert.deepStrictEqual(activeWires(harness), []);
+  });
+
+  test('should re-evaluate the highlight when the view is reset', () => {
+    zoom(harness, 10, 'in');
+    movePointerOnChart(150, 50);
+    assert.deepStrictEqual(activeWires(harness), ['7']);
+
+    harness.send({ command: 'resetView' });
+
+    assert.deepStrictEqual(activeWires(harness), []);
+  });
+
+  test('should re-evaluate the highlight when the zoom is reset by double click', () => {
+    zoom(harness, 10, 'in');
+    movePointerOnChart(150, 50);
+    assert.deepStrictEqual(activeWires(harness), ['7']);
+
+    harness.element('svgContainer').dispatchEvent(
+      new harness.window.MouseEvent('dblclick', { bubbles: true })
+    );
+
+    assert.deepStrictEqual(activeWires(harness), []);
   });
 });

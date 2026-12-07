@@ -1,4 +1,5 @@
 import { TableData } from './parse/file_parse';
+import { DiagramDefine } from './render/render_define';
 import { SvgFigureDefine } from './render/svg_figure_define';
 import { SvgFigureText } from './render/svg_figure_text';
 
@@ -30,6 +31,27 @@ export class SvgContent {
    * スクロールとズームは1操作で何度もイベントが飛ぶため、そのたびに保存すると頻度が高すぎる。
    */
   public static readonly SAVE_DEBOUNCE_MS = 200;
+
+  /**
+   * ホバー強調中の接続線に付けるクラス名
+   */
+  public static readonly WIRE_ACTIVE_CLASS = 'hcp-wire-active';
+
+  /**
+   * 接続線をホバー対象とみなす距離(画面上のピクセル)
+   *
+   * 狙いやすさは画面上の距離で決まるため、拡大率に関わらず画面ピクセルで持つ。
+   * 平行な接続線の最小間隔(10)の半分より小さくし、隣の線と取り合わないようにする。
+   */
+  public static readonly WIRE_HOVER_TOLERANCE_PX = 4;
+
+  /**
+   * 接続線をホバー対象とみなす距離の下限(SVG座標)
+   *
+   * 拡大すると画面ピクセル基準の距離はSVG座標では小さくなり、
+   * 強調して太くなった線の上に居るのに対象から外れてしまう。
+   */
+  public static readonly WIRE_HOVER_MIN_TOLERANCE = 2;
 
   private _name: string;
   private _sourcePath: string;
@@ -379,6 +401,15 @@ export class SvgContent {
             display: block;
           }
 
+          /* 接続線のホバー強調
+             エクスポートは #svgContainer 内のSVGだけを直列化して画像化するため、
+             ここのスタイルは出力画像へ反映されない */
+          .${SvgContent.WIRE_ACTIVE_CLASS} line,
+          .${SvgContent.WIRE_ACTIVE_CLASS} path {
+            stroke-width: 3;
+            stroke-linecap: square;
+          }
+
           .hcp-tables {
             padding: 8px;
           }
@@ -680,6 +711,177 @@ export class SvgContent {
         window.addEventListener('blur', savePreviewStateNow);
         document.documentElement.addEventListener('pointerleave', savePreviewStateNow);
 
+        // 接続線のホバー強調
+        //
+        // 線に当たり判定用の要素を重ねる方式は採らない。線が多い図では水平線が垂直線を
+        // 何度も横切るため、当たり判定を太くするほど交差部で別の線に奪われる。
+        // 代わりにポインタ位置から各線分までの距離を計算し、最も近い線を選ぶ。
+        const wireClass = '${DiagramDefine.WIRE_CLASS}';
+        const wireActiveClass = '${SvgContent.WIRE_ACTIVE_CLASS}';
+        const wireHoverTolerancePx = ${SvgContent.WIRE_HOVER_TOLERANCE_PX};
+        const wireHoverMinTolerance = ${SvgContent.WIRE_HOVER_MIN_TOLERANCE};
+
+        const chartSvg = container.querySelector('svg');
+
+        // 線分の一覧(SVG座標)。座標はレンダラが data-seg へ書き出している
+        const wireSegments = [];
+        // 線の番号 → その線に属するグループ要素の配列
+        const wireGroups = new Map();
+        container.querySelectorAll('.' + wireClass).forEach((group) => {
+          const wireId = group.getAttribute('data-wire');
+          const numbers = (group.getAttribute('data-seg') || '').split(',').map(Number);
+          if (wireId === null || numbers.length !== 4 || !numbers.every(Number.isFinite)) {
+            return;
+          }
+
+          const [startX, startY, endX, endY] = numbers;
+          wireSegments.push({
+            wireId,
+            x1: Math.min(startX, endX),
+            y1: Math.min(startY, endY),
+            x2: Math.max(startX, endX),
+            y2: Math.max(startY, endY),
+            horizontal: startY === endY,
+          });
+          if (!wireGroups.has(wireId)) {
+            wireGroups.set(wireId, []);
+          }
+          wireGroups.get(wireId).push(group);
+        });
+
+        // 強調の基準にしている線と、その線をなぞっている向き
+        let primaryWire = null;
+        // 強調中の線の番号
+        let activeWireIds = [];
+        // 直近のポインタ位置(クライアント座標)
+        // スクロールやズームではポインタが動かないまま図だけが動くため、再判定に使う
+        let lastPointer = null;
+
+        /** 線ごとに、ポインタから最も近い線分上の点を求める */
+        const nearestPointByWire = (x, y) => {
+          const nearest = new Map();
+          for (const segment of wireSegments) {
+            const px = Math.min(segment.x2, Math.max(segment.x1, x));
+            const py = Math.min(segment.y2, Math.max(segment.y1, y));
+            const distance = Math.hypot(x - px, y - py);
+            const best = nearest.get(segment.wireId);
+            if (!best || distance < best.distance) {
+              nearest.set(segment.wireId, {
+                wireId: segment.wireId, distance, px, py, horizontal: segment.horizontal,
+              });
+            }
+          }
+          return nearest;
+        };
+
+        /**
+         * 強調の基準にする線を選ぶ
+         *
+         * 基本は最も近い線を選ぶ。ただし、いま基準にしている線が範囲内にある間は、
+         * なぞっている向きと交差する向きの線へは切り替えない。
+         * 線をなぞっている途中で、横切る線へ強調が移ってちらつくのを防ぐ。
+         * 平行な線は交互に現れないため、近い方へすぐ切り替える。
+         *
+         * @returns 基準にする線の最近点。範囲内に線が無ければ null
+         */
+        const pickPrimaryWire = (nearest, tolerance) => {
+          const current = primaryWire ? nearest.get(primaryWire.wireId) : undefined;
+          const tracing = current && current.distance <= tolerance ? primaryWire : null;
+
+          let best = null;
+          for (const candidate of nearest.values()) {
+            if (candidate.distance > tolerance) { continue; }
+
+            const isCurrent = tracing !== null && candidate.wireId === tracing.wireId;
+            if (tracing !== null && !isCurrent && candidate.horizontal !== tracing.horizontal) {
+              continue;
+            }
+
+            // 同じ距離なら基準を変えない
+            if (best === null
+              || candidate.distance < best.distance
+              || (candidate.distance === best.distance && isCurrent)) {
+              best = candidate;
+            }
+          }
+          return best;
+        };
+
+        /** 強調する線を入れ替える */
+        const setActiveWires = (wireIds) => {
+          const unchanged = wireIds.length === activeWireIds.length
+            && wireIds.every((wireId, index) => wireId === activeWireIds[index]);
+          if (unchanged) { return; }
+
+          const toggle = (targetIds, active) => {
+            targetIds.forEach((wireId) => {
+              (wireGroups.get(wireId) || []).forEach((group) => {
+                group.classList.toggle(wireActiveClass, active);
+              });
+            });
+          };
+          toggle(activeWireIds, false);
+          toggle(wireIds, true);
+          activeWireIds = wireIds;
+        };
+
+        const clearWireHover = () => {
+          primaryWire = null;
+          setActiveWires([]);
+        };
+
+        /** 直近のポインタ位置に基づいて、強調する接続線を更新する */
+        const updateWireHover = () => {
+          if (!chartSvg || wireSegments.length === 0) { return; }
+          if (!lastPointer) {
+            clearWireHover();
+            return;
+          }
+
+          // クライアント座標をSVG座標へ変換する
+          // 拡大縮小は #svgContainer の transform: scale() で行うため、SVG要素の表示矩形は
+          // 倍率を掛けた後の位置になる。左上からの距離を倍率で割れば元の座標へ戻る。
+          // スクロール量は表示矩形の位置に織り込まれている
+          const rect = chartSvg.getBoundingClientRect();
+          const x = (lastPointer.clientX - rect.left) / scale;
+          const y = (lastPointer.clientY - rect.top) / scale;
+
+          // 許容距離は画面ピクセルを基準にし、SVG座標へ換算する
+          const tolerance = Math.max(wireHoverTolerancePx / scale, wireHoverMinTolerance);
+
+          const nearest = nearestPointByWire(x, y);
+          const primary = pickPrimaryWire(nearest, tolerance);
+          if (!primary) {
+            clearWireHover();
+            return;
+          }
+          primaryWire = { wireId: primary.wireId, horizontal: primary.horizontal };
+
+          // 基準の線と同じ位置に重ねて描かれている線は見分けられないため、まとめて強調する
+          const wireIds = [];
+          nearest.forEach((candidate) => {
+            const overlapped = candidate.horizontal === primary.horizontal
+              && Math.abs(candidate.px - primary.px) < 0.01
+              && Math.abs(candidate.py - primary.py) < 0.01;
+            if (overlapped) {
+              wireIds.push(candidate.wireId);
+            }
+          });
+          setActiveWires(wireIds);
+        };
+
+        if (chartSvg && wireSegments.length > 0) {
+          svgPane.addEventListener('mousemove', (event) => {
+            lastPointer = { clientX: event.clientX, clientY: event.clientY };
+            updateWireHover();
+          });
+          svgPane.addEventListener('mouseleave', () => {
+            lastPointer = null;
+            updateWireHover();
+          });
+          svgPane.addEventListener('scroll', updateWireHover);
+        }
+
         // ズーム倍率とスクロール位置を初期状態へ戻す
         // 拡大したまま位置を見失った場合の復帰手段として用いる
         const resetView = () => {
@@ -687,6 +889,7 @@ export class SvgContent {
           container.style.transform = 'scale(1)';
           restoreScrollPosition(svgPane, { left: 0, top: 0 });
           restoreScrollPosition(tablePane, { left: 0, top: 0 });
+          updateWireHover();
           savePreviewStateNow();
         };
 
@@ -739,6 +942,7 @@ export class SvgContent {
             const delta = event.deltaY > 0 ? -scaleSpeed : scaleSpeed;
             scale = Math.max(minScale, Math.min(maxScale, scale + delta));
             container.style.transform = \`scale(\${scale})\`;
+            updateWireHover();
             savePreviewState();
           }
         }, { passive: false });
@@ -747,6 +951,7 @@ export class SvgContent {
         container.addEventListener('dblclick', () => {
           scale = 1;
           container.style.transform = 'scale(1)';
+          updateWireHover();
           savePreviewStateNow();
         });
 
