@@ -571,6 +571,82 @@ suite('SVGRenderer - Wire routing (lanes and jumps)', () => {
       `separate-lane width (${separateRenderer.getSvgWidth()})`);
   });
 
+  /**
+   * 描画結果から、ワイヤーの番号ごとの線分座標を取り出す
+   *
+   * @returns ワイヤーの番号 → [開始X, 開始Y, 終了X, 終了Y] の配列
+   */
+  function wireSegmentsOf(svg: string): Map<string, number[][]> {
+    const pattern = new RegExp(
+      `<g class="${DiagramDefine.WIRE_CLASS}" data-wire="(\\d+)" data-seg="([^"]+)">`, 'g'
+    );
+    const segments = new Map<string, number[][]>();
+    for (const match of svg.matchAll(pattern)) {
+      const list = segments.get(match[1]) ?? [];
+      list.push(match[2].split(',').map(Number));
+      segments.set(match[1], list);
+    }
+    return segments;
+  }
+
+  test('should tag every segment of a wire with the same wire id', () => {
+    // 垂直線と水平線は別パスで出力されるため、1本のワイヤーの線分は離れた位置に現れる。
+    // それでも同じ番号でまとめられること
+    const processLines = ProcessLineProcessor.process([
+      makeLineInfo('processModule'),
+      makeLineInfo('    procA \\out dataLow'),
+      makeLineInfo('    procB \\out dataHigh'),
+    ], 10);
+    const dataLines = DataLineProcessor.process([
+      makeLineInfo('\\data dataHigh'),
+      makeLineInfo('\\data dataLow'),
+    ]);
+    const svg = new SVGRenderer('TaggedWires',
+      new ParseInfo4Render(processLines, dataLines)).render();
+
+    const segments = wireSegmentsOf(svg);
+    assert.deepStrictEqual([...segments.keys()].sort(), ['0', '1']);
+    for (const [wireId, list] of segments) {
+      const verticals = list.filter(([startX, , endX]) => startX === endX);
+      const horizontals = list.filter(([, startY, , endY]) => startY === endY);
+      assert.strictEqual(verticals.length, 1, `wire ${wireId} should have one vertical segment`);
+      assert.strictEqual(horizontals.length, 2, `wire ${wireId} should have the exit and the enter segment`);
+    }
+  });
+
+  test('should tag the segments with their final end points', () => {
+    const processLines = ProcessLineProcessor.process([
+      makeLineInfo('processModule'),
+      makeLineInfo('    procA \\out dataX'),
+    ], 10);
+    const dataLines = DataLineProcessor.process([
+      makeLineInfo('\\data filler'),
+      makeLineInfo('\\data dataX'),
+    ]);
+    const svg = new SVGRenderer('SegmentEnds',
+      new ParseInfo4Render(processLines, dataLines)).render();
+
+    const list = wireSegmentsOf(svg).get('0');
+    assert.ok(list, 'the wire should be tagged');
+    const vertical = list!.find(([startX, , endX]) => startX === endX)!;
+    const laneX = vertical[0];
+    const exit = list!.find(([, startY, endX, endY]) => startY === endY && endX === laneX)!;
+    const enter = list!.find(([startX, startY, , endY]) => startY === endY && startX === laneX)!;
+    assert.ok(exit, 'the exit segment should end at the lane');
+    assert.ok(enter, 'the enter segment should start at the lane');
+
+    // データ側の水平線の終端はデータ部の配置後に確定する。仮置き(レーンX)のままだと
+    // 長さ0の線分として記録され、Webview側でその線分に近づいても拾えなくなる
+    assert.ok(enter[2] > laneX, `the enter segment should reach the data element: ${enter}`);
+
+    // 記録した座標が実際に描いた線と一致すること
+    const [startX, startY, endX, endY] = vertical;
+    assert.ok(
+      svg.includes(`<line x1="${startX}" y1="${startY}" x2="${endX}" y2="${endY}" `),
+      'the tagged vertical segment should match the drawn line'
+    );
+  });
+
   test('should write back connectLine to DataInfo after render', () => {
     const processLines = ProcessLineProcessor.process([
       makeLineInfo('processModule'),

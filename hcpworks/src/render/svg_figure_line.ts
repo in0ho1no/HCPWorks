@@ -266,8 +266,39 @@ export class SvgFigureLines {
   }
 
   /**
+   * 接続線の線分1つを、所属する線の番号と座標を持つグループで包む
+   *
+   * 1本の接続線は垂直線と複数の水平線に分かれ、重なり順の都合で離れた位置に出力される。
+   * Webview側が「同じ線に属する線分」と「ポインタからの距離」を求められるよう、
+   * 線の番号(data-wire)と線分の両端座標(data-seg)を属性として残す。
+   * 座標は直線としての両端で、ジャンプアークや矢頭の張り出しは含まない。
+   *
+   * @param wireId 接続線の番号(同じ線に属する線分で共通)
+   * @param startX 線分の開始X座標
+   * @param startY 線分の開始Y座標
+   * @param endX 線分の終了X座標
+   * @param endY 線分の終了Y座標
+   * @param inner 包む対象のSVG文字列
+   * @returns グループで包んだSVG文字列
+   */
+  static wireSegmentGroup(
+    wireId: number,
+    startX: number,
+    startY: number,
+    endX: number,
+    endY: number,
+    inner: string
+  ): string {
+    return `<g class="${DiagramDefine.WIRE_CLASS}" data-wire="${wireId}" ` +
+      `data-seg="${startX},${startY},${endX},${endY}">` +
+      `${SvgFigureDefine.LINE_BREAK}` +
+      inner +
+      `</g>${SvgFigureDefine.LINE_BREAK}`;
+  }
+
+  /**
    * レベルの始点を描画する
-   * 
+   *
    * @param centerX 中心X座標
    * @param centerY 中心Y座標
    * @returns レベルの始点のSVG文字列
