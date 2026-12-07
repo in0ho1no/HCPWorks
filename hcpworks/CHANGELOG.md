@@ -2,6 +2,15 @@
 
 All notable changes to the "hcpworks" extension will be documented in this file.
 
+## [Unreleased]
+
+Patch
+
+- Hovering over a wire line in the preview now thickens that wire from end to end
+    - The wire nearest to the pointer is picked, so there is no need to point exactly at a 1-pixel line
+    - The traced wire stays highlighted while the pointer crosses other wires; wires drawn on top of each other along the same line are highlighted together
+    - Exported and copied images are not affected
+
 ## [0.1.5]
 
 Patch
