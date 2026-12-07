@@ -271,7 +271,10 @@ export class SvgFigureLines {
    * 1本の接続線は垂直線と複数の水平線に分かれ、重なり順の都合で離れた位置に出力される。
    * Webview側が「同じ線に属する線分」と「ポインタからの距離」を求められるよう、
    * 線の番号(data-wire)と線分の両端座標(data-seg)を属性として残す。
-   * 座標は直線としての両端で、ジャンプアークや矢頭の張り出しは含まない。
+   * 座標は直線としての両端で、矢頭の張り出しは含まない。
+   *
+   * ジャンプアークは直線から離れて描かれるため、跨ぐ区間と高さを data-jumps に残す。
+   * 書式は「開始X,終了X,高さ」を ; で並べたもので、ジャンプが無ければ属性ごと省く。
    *
    * @param wireId 接続線の番号(同じ線に属する線分で共通)
    * @param startX 線分の開始X座標
@@ -279,6 +282,7 @@ export class SvgFigureLines {
    * @param endX 線分の終了X座標
    * @param endY 線分の終了Y座標
    * @param inner 包む対象のSVG文字列
+   * @param jumps 線分が持つジャンプ区間(昇順・非重複)
    * @returns グループで包んだSVG文字列
    */
   static wireSegmentGroup(
@@ -287,10 +291,14 @@ export class SvgFigureLines {
     startY: number,
     endX: number,
     endY: number,
-    inner: string
+    inner: string,
+    jumps: JumpSpan[] = []
   ): string {
+    const jumpsAttribute = jumps.length === 0
+      ? ''
+      : ` data-jumps="${jumps.map(jump => `${jump.startX},${jump.endX},${DiagramDefine.JUMP_RADIUS}`).join(';')}"`;
     return `<g class="${DiagramDefine.WIRE_CLASS}" data-wire="${wireId}" ` +
-      `data-seg="${startX},${startY},${endX},${endY}">` +
+      `data-seg="${startX},${startY},${endX},${endY}"${jumpsAttribute}>` +
       `${SvgFigureDefine.LINE_BREAK}` +
       inner +
       `</g>${SvgFigureDefine.LINE_BREAK}`;

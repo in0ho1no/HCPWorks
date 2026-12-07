@@ -578,7 +578,7 @@ suite('SVGRenderer - Wire routing (lanes and jumps)', () => {
    */
   function wireSegmentsOf(svg: string): Map<string, number[][]> {
     const pattern = new RegExp(
-      `<g class="${DiagramDefine.WIRE_CLASS}" data-wire="(\\d+)" data-seg="([^"]+)">`, 'g'
+      `<g class="${DiagramDefine.WIRE_CLASS}" data-wire="(\\d+)" data-seg="([^"]+)"[^>]*>`, 'g'
     );
     const segments = new Map<string, number[][]>();
     for (const match of svg.matchAll(pattern)) {
@@ -645,6 +645,59 @@ suite('SVGRenderer - Wire routing (lanes and jumps)', () => {
       svg.includes(`<line x1="${startX}" y1="${startY}" x2="${endX}" y2="${endY}" `),
       'the tagged vertical segment should match the drawn line'
     );
+  });
+
+  test('should tag a jumping segment with the spans of the arcs it draws', () => {
+    // procA の水平線が procB の垂直線をジャンプアークで跨ぐ配置
+    const processLines = ProcessLineProcessor.process([
+      makeLineInfo('processModule'),
+      makeLineInfo('    procA \\out dataLow'),
+      makeLineInfo('    procB \\out dataHigh'),
+    ], 10);
+    const dataLines = DataLineProcessor.process([
+      makeLineInfo('\\data dataHigh'),
+      makeLineInfo('\\data dataLow'),
+    ]);
+    const svg = new SVGRenderer('JumpTags',
+      new ParseInfo4Render(processLines, dataLines)).render();
+
+    // アークは直線から離れて描かれるため、Webview側は属性の値でアークまでの距離を求める。
+    // 属性が実際に描いたアークと食い違うと、アークの上に居ても拾えなくなる
+    const groups = [...svg.matchAll(new RegExp(
+      `<g class="${DiagramDefine.WIRE_CLASS}"[^>]* data-seg="([^"]+)" data-jumps="([^"]+)">\\s*<path d="([^"]+)"`, 'g'
+    ))];
+    assert.ok(groups.length > 0, 'the jumping segment should carry data-jumps');
+
+    let taggedArcs = 0;
+    for (const [, seg, jumps, d] of groups) {
+      const y = Number(seg.split(',')[1]);
+      for (const jump of jumps.split(';')) {
+        const [startX, endX, height] = jump.split(',').map(Number);
+        assert.strictEqual(height, DiagramDefine.JUMP_RADIUS);
+        assert.ok(
+          d.includes(`${startX} ${y} A ${(endX - startX) / 2} ${height} 0 0 1 ${endX} ${y}`),
+          `the path should draw the tagged arc ${jump}: ${d}`
+        );
+        taggedArcs++;
+      }
+    }
+    assert.strictEqual(taggedArcs, [...svg.matchAll(new RegExp(jumpArcPattern, 'g'))].length,
+      'every drawn arc should be tagged');
+  });
+
+  test('should not tag a segment without arcs', () => {
+    const processLines = ProcessLineProcessor.process([
+      makeLineInfo('processModule'),
+      makeLineInfo('    procA \\out dataA'),
+    ], 10);
+    const dataLines = DataLineProcessor.process([
+      makeLineInfo('\\data dataA'),
+    ]);
+    const svg = new SVGRenderer('NoJumpTags',
+      new ParseInfo4Render(processLines, dataLines)).render();
+
+    assert.ok(svg.includes(`class="${DiagramDefine.WIRE_CLASS}"`), 'the wire should be tagged');
+    assert.ok(!svg.includes('data-jumps'), 'a segment without arcs should not carry data-jumps');
   });
 
   test('should write back connectLine to DataInfo after render', () => {

@@ -721,28 +721,52 @@ export class SvgContent {
         const wireHoverTolerancePx = ${SvgContent.WIRE_HOVER_TOLERANCE_PX};
         const wireHoverMinTolerance = ${SvgContent.WIRE_HOVER_MIN_TOLERANCE};
 
+        // 交差部を跨ぐ弧を折れ線にするときの分割数
+        // 弧と折れ線のずれは、許容距離の下限に対して十分小さい(半径4の弧で0.04未満)
+        const wireJumpArcDivisions = 12;
+
         const chartSvg = container.querySelector('svg');
 
-        // 線分の一覧(SVG座標)。座標はレンダラが data-seg へ書き出している
-        const wireSegments = [];
+        // 接続線を形作る線分の一覧(SVG座標)。座標はレンダラが属性へ書き出している。
+        // 水平線・垂直線のほか、交差部を跨ぐ弧を折れ線にしたものを含む。
+        // 弧の折れ線は、それが属する水平線と同じ「水平」の向きとして扱う
+        const wirePieces = [];
         // 線の番号 → その線に属するグループ要素の配列
         const wireGroups = new Map();
+        const parseNumbers = (text) => text.split(',').map(Number);
+
         container.querySelectorAll('.' + wireClass).forEach((group) => {
           const wireId = group.getAttribute('data-wire');
-          const numbers = (group.getAttribute('data-seg') || '').split(',').map(Number);
+          const numbers = parseNumbers(group.getAttribute('data-seg') || '');
           if (wireId === null || numbers.length !== 4 || !numbers.every(Number.isFinite)) {
             return;
           }
 
           const [startX, startY, endX, endY] = numbers;
-          wireSegments.push({
-            wireId,
-            x1: Math.min(startX, endX),
-            y1: Math.min(startY, endY),
-            x2: Math.max(startX, endX),
-            y2: Math.max(startY, endY),
-            horizontal: startY === endY,
+          const horizontal = startY === endY;
+          wirePieces.push({ wireId, horizontal, ax: startX, ay: startY, bx: endX, by: endY });
+
+          // 弧は直線から離れて描かれるため、直線までの距離だけでは弧の上に居ても拾えない。
+          // 弧が跨ぐ区間の直線も残しておく。弧に沿わず、真っ直ぐ通り抜けることもあるため
+          (group.getAttribute('data-jumps') || '').split(';').forEach((jumpText) => {
+            const jump = parseNumbers(jumpText);
+            if (jump.length !== 3 || !jump.every(Number.isFinite)) { return; }
+
+            const [jumpStartX, jumpEndX, height] = jump;
+            const centerX = (jumpStartX + jumpEndX) / 2;
+            const radiusX = (jumpEndX - jumpStartX) / 2;
+            let fromX = jumpStartX;
+            let fromY = startY;
+            for (let step = 1; step <= wireJumpArcDivisions; step++) {
+              const angle = Math.PI * (1 - step / wireJumpArcDivisions);
+              const toX = centerX + radiusX * Math.cos(angle);
+              const toY = startY - height * Math.sin(angle);
+              wirePieces.push({ wireId, horizontal, ax: fromX, ay: fromY, bx: toX, by: toY });
+              fromX = toX;
+              fromY = toY;
+            }
           });
+
           if (!wireGroups.has(wireId)) {
             wireGroups.set(wireId, []);
           }
@@ -757,53 +781,119 @@ export class SvgContent {
         // スクロールやズームではポインタが動かないまま図だけが動くため、再判定に使う
         let lastPointer = null;
 
-        /** 線ごとに、ポインタから最も近い線分上の点を求める */
-        const nearestPointByWire = (x, y) => {
+        /** 線分の上で、指定位置に最も近い点を求める */
+        const closestPointOn = (piece, x, y) => {
+          // 水平線と垂直線は、座標を線分の範囲へ収めるだけで求まる。
+          // 計算誤差が入らないので、同じ直線上に重なる線同士で距離が厳密に一致する
+          if (piece.ax === piece.bx || piece.ay === piece.by) {
+            return {
+              px: Math.min(Math.max(piece.ax, piece.bx), Math.max(Math.min(piece.ax, piece.bx), x)),
+              py: Math.min(Math.max(piece.ay, piece.by), Math.max(Math.min(piece.ay, piece.by), y)),
+            };
+          }
+
+          const dx = piece.bx - piece.ax;
+          const dy = piece.by - piece.ay;
+          const ratio = ((x - piece.ax) * dx + (y - piece.ay) * dy) / (dx * dx + dy * dy);
+          const clamped = Math.min(1, Math.max(0, ratio));
+          return { px: piece.ax + clamped * dx, py: piece.ay + clamped * dy };
+        };
+
+        /**
+         * 線ごとに、ポインタから最も近い点を向き別に求める
+         *
+         * @returns 線の番号 → { horizontal: 水平な部分の最近点, vertical: 垂直な部分の最近点 }。
+         *          その向きの部分を持たない線では null
+         */
+        const nearestPointsByWire = (x, y) => {
           const nearest = new Map();
-          for (const segment of wireSegments) {
-            const px = Math.min(segment.x2, Math.max(segment.x1, x));
-            const py = Math.min(segment.y2, Math.max(segment.y1, y));
+          for (const piece of wirePieces) {
+            const { px, py } = closestPointOn(piece, x, y);
             const distance = Math.hypot(x - px, y - py);
-            const best = nearest.get(segment.wireId);
-            if (!best || distance < best.distance) {
-              nearest.set(segment.wireId, {
-                wireId: segment.wireId, distance, px, py, horizontal: segment.horizontal,
-              });
+
+            let points = nearest.get(piece.wireId);
+            if (!points) {
+              points = { horizontal: null, vertical: null };
+              nearest.set(piece.wireId, points);
+            }
+            const direction = piece.horizontal ? 'horizontal' : 'vertical';
+            if (points[direction] === null || distance < points[direction].distance) {
+              points[direction] = { wireId: piece.wireId, horizontal: piece.horizontal, distance, px, py };
             }
           }
           return nearest;
         };
 
+        /** 指定の向きの最近点を取り出す */
+        const pointOf = (points, horizontal) => horizontal ? points.horizontal : points.vertical;
+
+        /** 向きを問わない最近点を取り出す。同じ距離なら指定の向きを優先する */
+        const nearerPointOf = (points, preferHorizontal) => {
+          const preferred = pointOf(points, preferHorizontal);
+          const other = pointOf(points, !preferHorizontal);
+          if (preferred === null) { return other; }
+          return other === null || preferred.distance <= other.distance ? preferred : other;
+        };
+
+        /**
+         * いま基準にしている線を、どの向きでなぞっているかを求める
+         *
+         * 覚えている向きの部分が範囲内にある間は、その向きのままとする。
+         * 角の近くでは曲がった先の部分の方が近くなるが、そこで向きを変えると、
+         * 角を通り過ぎて真っ直ぐ進む別の線が「交差する線」になってしまい、拾えなくなる。
+         * 覚えている向きの部分が範囲から外れて初めて、曲がった先の向きへ切り替える。
+         *
+         * @returns 水平なら true、垂直なら false。基準の線が範囲内に無ければ null
+         */
+        const tracedDirection = (nearest, tolerance) => {
+          const points = primaryWire ? nearest.get(primaryWire.wireId) : undefined;
+          if (!points) { return null; }
+
+          const inReach = (point) => point !== null && point.distance <= tolerance;
+          if (inReach(pointOf(points, primaryWire.horizontal))) { return primaryWire.horizontal; }
+          if (inReach(pointOf(points, !primaryWire.horizontal))) { return !primaryWire.horizontal; }
+          return null;
+        };
+
         /**
          * 強調の基準にする線を選ぶ
          *
-         * 基本は最も近い線を選ぶ。ただし、いま基準にしている線が範囲内にある間は、
-         * なぞっている向きと交差する向きの線へは切り替えない。
-         * 線をなぞっている途中で、横切る線へ強調が移ってちらつくのを防ぐ。
+         * 基本は最も近い線を選ぶ。ただし線をなぞっている間は、他の線については
+         * なぞっている向きと同じ向きの部分だけを候補にする。
+         * 交差する向きの部分を外すことで、横切る線へ強調が移ってちらつくのを防ぐ。
          * 平行な線は交互に現れないため、近い方へすぐ切り替える。
          *
+         * @param traced - なぞっている向き(tracedDirection の戻り値)
          * @returns 基準にする線の最近点。範囲内に線が無ければ null
          */
-        const pickPrimaryWire = (nearest, tolerance) => {
-          const current = primaryWire ? nearest.get(primaryWire.wireId) : undefined;
-          const tracing = current && current.distance <= tolerance ? primaryWire : null;
+        const pickPrimaryWire = (nearest, tolerance, traced) => {
+          // 同じ距離のときの優先順(小さいほど優先)
+          //   0: 基準の線の、なぞっている向きの部分。基準を変えない
+          //   1: 他の線
+          //   2: 基準の線の、曲がった先の部分。真っ直ぐ進む線があればそちらへ譲る
+          const rankOf = (candidate) => {
+            if (traced === null || candidate.wireId !== primaryWire.wireId) { return 1; }
+            return candidate.horizontal === traced ? 0 : 2;
+          };
 
           let best = null;
-          for (const candidate of nearest.values()) {
-            if (candidate.distance > tolerance) { continue; }
-
-            const isCurrent = tracing !== null && candidate.wireId === tracing.wireId;
-            if (tracing !== null && !isCurrent && candidate.horizontal !== tracing.horizontal) {
-              continue;
+          nearest.forEach((points, wireId) => {
+            let candidate;
+            if (traced === null) {
+              candidate = nearerPointOf(points, true);
+            } else if (wireId === primaryWire.wireId) {
+              candidate = nearerPointOf(points, traced);
+            } else {
+              candidate = pointOf(points, traced);
             }
+            if (candidate === null || candidate.distance > tolerance) { return; }
 
-            // 同じ距離なら基準を変えない
             if (best === null
               || candidate.distance < best.distance
-              || (candidate.distance === best.distance && isCurrent)) {
+              || (candidate.distance === best.distance && rankOf(candidate) < rankOf(best))) {
               best = candidate;
             }
-          }
+          });
           return best;
         };
 
@@ -832,7 +922,7 @@ export class SvgContent {
 
         /** 直近のポインタ位置に基づいて、強調する接続線を更新する */
         const updateWireHover = () => {
-          if (!chartSvg || wireSegments.length === 0) { return; }
+          if (!chartSvg || wirePieces.length === 0) { return; }
           if (!lastPointer) {
             clearWireHover();
             return;
@@ -849,28 +939,35 @@ export class SvgContent {
           // 許容距離は画面ピクセルを基準にし、SVG座標へ換算する
           const tolerance = Math.max(wireHoverTolerancePx / scale, wireHoverMinTolerance);
 
-          const nearest = nearestPointByWire(x, y);
-          const primary = pickPrimaryWire(nearest, tolerance);
+          const nearest = nearestPointsByWire(x, y);
+          const traced = tracedDirection(nearest, tolerance);
+          const primary = pickPrimaryWire(nearest, tolerance, traced);
           if (!primary) {
             clearWireHover();
             return;
           }
-          primaryWire = { wireId: primary.wireId, horizontal: primary.horizontal };
 
-          // 基準の線と同じ位置に重ねて描かれている線は見分けられないため、まとめて強調する
+          // 同じ線をなぞり続けている間は向きを保つ。別の線へ移ったときは、拾った部分の向きにする
+          const keepsWire = traced !== null && primary.wireId === primaryWire.wireId;
+          primaryWire = { wireId: primary.wireId, horizontal: keepsWire ? traced : primary.horizontal };
+
+          // 基準の線と同じ位置に重ねて描かれている線は見分けられないため、まとめて強調する。
+          // 比べるのは、なぞっている向きの部分同士の最近点
+          const anchor = pointOf(nearest.get(primaryWire.wireId), primaryWire.horizontal);
           const wireIds = [];
-          nearest.forEach((candidate) => {
-            const overlapped = candidate.horizontal === primary.horizontal
-              && Math.abs(candidate.px - primary.px) < 0.01
-              && Math.abs(candidate.py - primary.py) < 0.01;
+          nearest.forEach((points, wireId) => {
+            const point = pointOf(points, primaryWire.horizontal);
+            const overlapped = point !== null
+              && Math.abs(point.px - anchor.px) < 0.01
+              && Math.abs(point.py - anchor.py) < 0.01;
             if (overlapped) {
-              wireIds.push(candidate.wireId);
+              wireIds.push(wireId);
             }
           });
           setActiveWires(wireIds);
         };
 
-        if (chartSvg && wireSegments.length > 0) {
+        if (chartSvg && wirePieces.length > 0) {
           svgPane.addEventListener('mousemove', (event) => {
             lastPointer = { clientX: event.clientX, clientY: event.clientY };
             updateWireHover();

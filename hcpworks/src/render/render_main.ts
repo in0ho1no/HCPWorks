@@ -560,11 +560,12 @@ export class SVGRenderer {
      * @param wire 所属するワイヤー
      * @param segment 線分
      * @param svgText 線分のSVG文字列
+     * @param jumps 線分が持つジャンプ区間
      * @returns グループで包んだSVG文字列
      */
-    const wrapSegment = (wire: RoutedWire, segment: Wire, svgText: string): string => {
+    const wrapSegment = (wire: RoutedWire, segment: Wire, svgText: string, jumps: JumpSpan[] = []): string => {
       return SvgFigureLines.wireSegmentGroup(
-        wire.spec.ordinal, segment.start.x, segment.start.y, segment.end.x, segment.end.y, svgText
+        wire.spec.ordinal, segment.start.x, segment.start.y, segment.end.x, segment.end.y, svgText, jumps
       );
     };
 
@@ -599,18 +600,20 @@ export class SVGRenderer {
       const drawExitMethod = wire.spec.isInData
         ? SvgFigureLines.drawArrowLWithJumps
         : SvgFigureLines.drawLineHWithJumps;
+      const exitJumps = horizontalJumps(wire.exit);
       this._svgText.push(wrapSegment(wire, wire.exit, drawExitMethod(
-        wire.exit.start.x, wire.exit.start.y, wire.exit.wireWidth(), horizontalJumps(wire.exit), wire.color
-      )));
+        wire.exit.start.x, wire.exit.start.y, wire.exit.wireWidth(), exitJumps, wire.color
+      ), exitJumps));
 
       // データ部への水平線(出力はデータ側に矢頭)
       const drawEnterMethod = wire.spec.isInData
         ? SvgFigureLines.drawLineHWithJumps
         : SvgFigureLines.drawArrowRWithJumps;
       for (const enter of wire.enters) {
+        const enterJumps = horizontalJumps(enter);
         this._svgText.push(wrapSegment(wire, enter, drawEnterMethod(
-          enter.start.x, enter.start.y, enter.wireWidth(), horizontalJumps(enter), wire.color
-        )));
+          enter.start.x, enter.start.y, enter.wireWidth(), enterJumps, wire.color
+        ), enterJumps));
       }
     }
   }
