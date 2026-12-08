@@ -53,6 +53,15 @@ export class SvgContent {
    */
   public static readonly WIRE_HOVER_MIN_TOLERANCE = 2;
 
+  /**
+   * 接続線の上にポインタが乗っているとみなす距離(画面上のピクセル)
+   *
+   * なぞっている線の角を曲がったかどうかの判定に使う。
+   * 線の真上と、そこから1ピクセルずれた位置までを「乗っている」とする。
+   * ポインタの位置は整数ピクセルに丸められるため、その分を見込んで1.5にしている。
+   */
+  public static readonly WIRE_HOVER_ON_LINE_PX = 1.5;
+
   private _name: string;
   private _sourcePath: string;
   private _textContent: string[];
@@ -720,6 +729,7 @@ export class SvgContent {
         const wireActiveClass = '${SvgContent.WIRE_ACTIVE_CLASS}';
         const wireHoverTolerancePx = ${SvgContent.WIRE_HOVER_TOLERANCE_PX};
         const wireHoverMinTolerance = ${SvgContent.WIRE_HOVER_MIN_TOLERANCE};
+        const wireHoverOnLinePx = ${SvgContent.WIRE_HOVER_ON_LINE_PX};
 
         // 交差部を跨ぐ弧を折れ線にするときの分割数
         // 弧と折れ線のずれは、許容距離の下限に対して十分小さい(半径4の弧で0.04未満)
@@ -736,7 +746,8 @@ export class SvgContent {
         // この直線は、その線をすでになぞっている間だけ使う(弧に沿わず真っ直ぐ通り抜けるため)。
         // 新しく線を選ぶときにも使うと、垂直線へ置いたポインタが水平線を選んでしまう。
         //
-        // line は、その線分が載っている直線の位置(水平ならY、垂直ならX)。弧も元の直線の値を持つ
+        // line は、その線分が載っている直線の位置(水平ならY、垂直ならX)。弧も元の直線の値を持つ。
+        // arc は、弧を折れ線にしたものかどうか
         const wirePieces = [];
         // 線の番号 → その線に属するグループ要素の配列
         const wireGroups = new Map();
@@ -752,8 +763,8 @@ export class SvgContent {
           const [startX, startY, endX, endY] = numbers;
           const horizontal = startY === endY;
           const line = horizontal ? startY : startX;
-          const addPiece = (ax, ay, bx, by, drawn) => {
-            wirePieces.push({ wireId, horizontal, drawn, line, ax, ay, bx, by });
+          const addPiece = (ax, ay, bx, by, drawn, arc = false) => {
+            wirePieces.push({ wireId, horizontal, drawn, arc, line, ax, ay, bx, by });
           };
 
           const jumps = (group.getAttribute('data-jumps') || '').split(';')
@@ -781,7 +792,7 @@ export class SvgContent {
               const angle = Math.PI * (1 - step / wireJumpArcDivisions);
               const toX = centerX + radiusX * Math.cos(angle);
               const toY = startY - height * Math.sin(angle);
-              addPiece(fromX, fromY, toX, toY, true);
+              addPiece(fromX, fromY, toX, toY, true, true);
               fromX = toX;
               fromY = toY;
             }
@@ -828,7 +839,8 @@ export class SvgContent {
          *
          * @returns 線の番号 → 次の最近点の組。該当する部分を持たない線では null
          *   - horizontal: 水平な部分(弧の下の直線を含む)
-         *   - drawnHorizontal: 水平な部分のうち、描かれているもの
+         *   - drawnHorizontal: 水平な部分のうち、描かれているもの(弧を含む)
+         *   - straightHorizontal: 水平な部分のうち、直線として描かれているもの(弧を除く)
          *   - vertical: 垂直な部分
          */
         const nearestPointsByWire = (x, y) => {
@@ -839,12 +851,15 @@ export class SvgContent {
 
             let points = nearest.get(piece.wireId);
             if (!points) {
-              points = { horizontal: null, drawnHorizontal: null, vertical: null };
+              points = { horizontal: null, drawnHorizontal: null, straightHorizontal: null, vertical: null };
               nearest.set(piece.wireId, points);
             }
-            const keys = piece.horizontal
-              ? (piece.drawn ? ['horizontal', 'drawnHorizontal'] : ['horizontal'])
-              : ['vertical'];
+            let keys = ['vertical'];
+            if (piece.horizontal) {
+              keys = ['horizontal'];
+              if (piece.drawn) { keys.push('drawnHorizontal'); }
+              if (piece.drawn && !piece.arc) { keys.push('straightHorizontal'); }
+            }
             for (const key of keys) {
               if (points[key] === null || distance < points[key].distance) {
                 points[key] = {
@@ -861,6 +876,9 @@ export class SvgContent {
 
         /** 指定の向きの最近点を、描かれている部分だけから取り出す */
         const drawnPointOf = (points, horizontal) => horizontal ? points.drawnHorizontal : points.vertical;
+
+        /** 指定の向きの最近点を、直線として描かれている部分だけから取り出す(弧を除く) */
+        const straightPointOf = (points, horizontal) => horizontal ? points.straightHorizontal : points.vertical;
 
         /** 2つの最近点のうち近い方を返す。同じ距離なら preferred を採る */
         const nearerOf = (preferred, other) => {
@@ -898,15 +916,25 @@ export class SvgContent {
          *
          * 距離は描かれている部分まで測る。弧の下の直線を使うのは、なぞっている線だけ。
          *
-         * 基準の線の角を曲がったあと(曲がった先の部分の方が近いとき)は、他の線の候補を
-         * 「曲がる前の部分と同じ直線に載っているもの」に絞る。曲がったあとも元の向きを
-         * しばらく覚えているのは、同じ直線を真っ直ぐ進む線へ譲るためである。
-         * 絞らないと、縮小表示では許容距離が広いので、曲がった先を横切る線の弧まで拾ってしまう。
+         * 基準の線の角を曲がったあと(曲がった先の部分の方が近いとき)も、元の向きを
+         * しばらく覚えている。同じ直線を真っ直ぐ進む線へ譲るためである。
+         * その間、別の直線に載っている線は、曲がった先を横切る線かもしれない。
+         * 縮小表示では許容距離が広く、そのまま候補にすると横切る線へ強調が移るので、次のように絞る。
+         *   - 曲がった先の部分にポインタが乗っている間は、候補にしない
+         *   - 乗っていないときも、弧は候補にしない。弧は跨ぐ相手のすぐ脇を通るので、
+         *     曲がった先を少しずれてなぞっているだけで、弧の方が近くなる
+         * 乗っていないときに直線部分を候補に残すのは、角の手前から隣の平行な線へ
+         * 移った場合に、その線を選べるようにするため。
+         *
+         * この線引きは、縮小表示で「なぞっている線を保つ」と「指している線を選ぶ」が
+         * ぶつかるときの優先順位として決めたものである。片方だけを見て変えると、もう片方が崩れる。
+         * 変える前に docs/records.md の「縮小表示での優先順位と、指摘を受けたときの扱い」を読むこと。
          *
          * @param traced - なぞっている向き(tracedDirection の戻り値)
+         * @param onLine - 線の上に乗っているとみなす距離(SVG座標)
          * @returns 基準にする線の最近点。範囲内に線が無ければ null
          */
-        const pickPrimaryWire = (nearest, tolerance, traced) => {
+        const pickPrimaryWire = (nearest, tolerance, traced, onLine) => {
           // 基準の線の最近点と、曲がる前の部分が載っている直線
           let own = null;
           let tracedLine = null;
@@ -915,7 +943,9 @@ export class SvgContent {
             own = nearerOf(pointOf(points, traced), pointOf(points, !traced));
             tracedLine = pointOf(points, traced).line;
           }
+          // 基準の線の最近点が、曲がった先の部分にあるか。さらに、その部分に乗っているか
           const turned = own !== null && own.horizontal !== traced;
+          const onTurnedPart = turned && own.distance <= onLine;
 
           // 同じ距離のときの優先順(小さいほど優先)
           //   0: 基準の線の、なぞっている向きの部分。基準を変えない。
@@ -939,7 +969,7 @@ export class SvgContent {
             } else {
               candidate = drawnPointOf(points, traced);
               if (turned && candidate !== null && candidate.line !== tracedLine) {
-                candidate = null;
+                candidate = onTurnedPart ? null : straightPointOf(points, traced);
               }
             }
             if (candidate === null || candidate.distance > tolerance) { return; }
@@ -997,7 +1027,7 @@ export class SvgContent {
 
           const nearest = nearestPointsByWire(x, y);
           const traced = tracedDirection(nearest, tolerance);
-          const primary = pickPrimaryWire(nearest, tolerance, traced);
+          const primary = pickPrimaryWire(nearest, tolerance, traced, wireHoverOnLinePx / scale);
           if (!primary) {
             clearWireHover();
             return;

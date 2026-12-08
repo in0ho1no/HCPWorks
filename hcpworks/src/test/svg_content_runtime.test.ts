@@ -1302,6 +1302,18 @@ suite('SvgContent - Webview runtime - wire hover with zoom and scroll', () => {
     movePointer(harness, chartOrigin.left + x * scale, chartOrigin.top + y * scale);
   }
 
+  /**
+   * チャートの左上から数えた画面上のピクセル位置へ、ポインタを動かす
+   *
+   * 実ブラウザは MouseEvent の座標を整数ピクセルで渡す。縮小表示では1ピクセルがSVG座標の2〜3にあたり、
+   * その間の位置は指せない。小数の位置で確かめた挙動は実ブラウザで再現しないことがあるので、
+   * 縮小表示で線までの距離が結果を左右するテストは、こちらで動かす。
+   */
+  function movePointerToPixel(pixelX: number, pixelY: number): void {
+    assert.ok(Number.isInteger(pixelX) && Number.isInteger(pixelY), 'the pointer can only be on whole pixels');
+    movePointer(harness, chartOrigin.left + pixelX, chartOrigin.top + pixelY);
+  }
+
   test('should find the wire at its displayed position when zoomed in', () => {
     zoom(harness, 10, 'in');
     assert.ok(Math.abs(scaleOf() - 2) < 0.001, `the chart should be shown at 2x: ${scaleOf()}`);
@@ -1486,41 +1498,149 @@ suite('SvgContent - Webview runtime - wire hover with zoom and scroll', () => {
   });
 
   test('should not be pulled to the undrawn line below the arc of another wire', () => {
-    // 線1(y=60)は線0の垂直線をアークで跨ぐ。線2(y=70)はその下を平行に通る
+    // 線1(y=60)は、線0と線3の垂直線を1つのアークで跨ぐ。線2(y=70)はその下を平行に通る
     openChart(wireChart({
       0: [[150, 20, 150, 65]],
-      1: [{ segment: [100, 60, 200, 60], jumps: [[146, 154]] }],
+      3: [[160, 20, 160, 65]],
+      1: [{ segment: [100, 60, 200, 60], jumps: [[146, 164]] }],
       2: [[100, 70, 200, 70]],
     }));
     zoom(harness, 5, 'out');
-    movePointerOnChart(130, 70);
+    // 0.5倍では1ピクセルがSVG座標の2にあたる。まず線2の上 (130, 70) へ置く
+    movePointerToPixel(65, 35);
     assert.deepStrictEqual(activeWires(harness), ['2']);
 
-    // 0.5倍では平行な2本がどちらも範囲に入る。この位置から線2までは5.5、
-    // 線1は描かれている部分(アークの端)まで約6.0、描かれていない直線までなら4.5
-    movePointerOnChart(150, 64.5);
+    // 0.5倍では平行な2本がどちらも範囲に入る。(156, 64) から線2までは6、
+    // 線1は描かれている部分(アーク)まで約8、描かれていない直線までなら4
+    movePointerToPixel(78, 32);
 
     assert.deepStrictEqual(activeWires(harness), ['2']);
   });
 
   test('should keep following a wire around its corner past the arc of a crossing wire when zoomed out', () => {
-    // 線0は (160, 50) で下へ曲がる。その垂直線を、10下を通る線1がアークで跨ぐ(頂点は (160, 56))。
+    // 線0は (161, 50) で下へ曲がる。その垂直線を、10下を通る線1がアークで跨ぐ(頂点は (161, 56))。
     // 同じ処理が入力と出力の両方を持つと、この位置関係になる
+    openChart(wireChart({
+      0: [[161, 50, 161, 120], [100, 50, 161, 50]],
+      1: [{ segment: [100, 60, 200, 60], jumps: [[157, 165]] }],
+    }));
+    zoom(harness, 5, 'out');
+    // 0.5倍では1ピクセルがSVG座標の2にあたる。垂直部分は画面上で80.5の位置に来るので、
+    // その真上に最も近いピクセル(80)は、垂直部分から半ピクセル(SVG座標で1)ずれている
+    movePointerToPixel(65, 25);
+    movePointerToPixel(80, 25);
+    assert.deepStrictEqual(activeWires(harness), ['0']);
+
+    // 0.5倍の許容距離は8(4ピクセル)なので、角を曲がったあとも水平部分がしばらく範囲に残る。
+    // その間に線1のアークのすぐ脇を通る(ピクセル28では、垂直部分まで1、アークまで約0.1)。
+    // 曲がった先の部分に乗っているので、移らないこと
+    for (const pixelY of [26, 27, 28, 29, 30, 35]) {
+      movePointerToPixel(80, pixelY);
+      assert.deepStrictEqual(activeWires(harness), ['0'], `at pixel (80, ${pixelY})`);
+    }
+  });
+
+  test('should keep following a wire around its corner one pixel off the line when zoomed out further', () => {
+    // 上のテストと同じ位置関係を、0.3倍で、垂直部分から1ピクセル内側へずれてなぞる
     openChart(wireChart({
       0: [[160, 50, 160, 120], [100, 50, 160, 50]],
       1: [{ segment: [100, 60, 200, 60], jumps: [[156, 164]] }],
     }));
-    zoom(harness, 5, 'out');
-    movePointerOnChart(130, 50);
-    movePointerOnChart(160, 50);
+    zoom(harness, 7, 'out');
+    assert.ok(Math.abs(scaleOf() - 0.3) < 0.001, `the chart should be shown at 0.3x: ${scaleOf()}`);
+    // 0.3倍では1ピクセルがSVG座標の約3.3にあたる。角は画面上の (48, 15)、線1は18の高さに来る
+    movePointerToPixel(39, 15);
+    movePointerToPixel(47, 15);
     assert.deepStrictEqual(activeWires(harness), ['0']);
 
-    // 0.5倍の許容距離は8なので、角を曲がったあとも水平部分がしばらく範囲に残る。
-    // その間に線1のアークを通るが、同じ直線の続きではないので移らないこと
-    for (const [x, y] of [[160, 52], [160.5, 55], [160, 56], [160.5, 57], [160, 60], [160, 70]]) {
-      movePointerOnChart(x, y);
-      assert.deepStrictEqual(activeWires(harness), ['0'], `at (${x}, ${y})`);
+    // 垂直部分まで1ピクセル(SVG座標で約3.3)。線1のアークはそれより近くを通る(ピクセル17で約0.7)が、
+    // 曲がった先の部分に乗っているので移らないこと
+    for (const pixelY of [16, 17, 18, 19, 20, 24]) {
+      movePointerToPixel(47, pixelY);
+      assert.deepStrictEqual(activeWires(harness), ['0'], `at pixel (47, ${pixelY})`);
     }
+  });
+
+  test('should not move to the arc of a crossing wire even when off the turned part', () => {
+    // 線0は (160, 51) で下へ曲がり、10下を通る線1がその垂直線をアークで跨ぐ
+    openChart(wireChart({
+      0: [[160, 51, 160, 121], [100, 51, 160, 51]],
+      1: [{ segment: [100, 61, 200, 61], jumps: [[156, 164]] }],
+    }));
+    zoom(harness, 5, 'out');
+    // 0.5倍では1ピクセルがSVG座標の2にあたる。垂直部分は画面上で80の位置に来る
+    movePointerToPixel(65, 25);
+    movePointerToPixel(78, 25);
+    assert.deepStrictEqual(activeWires(harness), ['0']);
+
+    // 垂直部分から2ピクセル(SVG座標で4)離れていて、乗っているとは扱わない位置を下る。
+    // ピクセル28の (156, 56) では垂直部分(4)の方が水平部分(5)より近く、角を曲がったあとになる。
+    // そこでは線1のアーク(約2.4)の方が垂直部分より近いが、アークには移らないこと。
+    // 線1の直線部分(5)は垂直部分より遠いので、そちらへも移らない
+    for (const pixelY of [26, 27, 28]) {
+      movePointerToPixel(78, pixelY);
+      assert.deepStrictEqual(activeWires(harness), ['0'], `at pixel (78, ${pixelY})`);
+    }
+  });
+
+  test('should move to the parallel wire beside the corner of the traced wire when zoomed out', () => {
+    // 線0は (160, 50) で下へ曲がり、10下を線1が平行に走る
+    openChart(wireChart({
+      0: [[160, 50, 160, 120], [100, 50, 160, 50]],
+      1: [{ segment: [100, 60, 200, 60], jumps: [[156, 164]] }],
+    }));
+    zoom(harness, 7, 'out');
+    // 0.3倍では1ピクセルがSVG座標の約3.3にあたる。角は画面上の (48, 15)、線1は18の高さに来る
+    movePointerToPixel(39, 15);
+    movePointerToPixel(46, 15);
+    assert.deepStrictEqual(activeWires(harness), ['0']);
+
+    // 角の2ピクセル手前から、真下にある線1の直線部分へ移る(ポインタは1回で2ピクセル進むこともある)。
+    // 移った先では線0の垂直部分(SVG座標で約6.7)の方が水平部分(10)より近い。しかし垂直部分からは
+    // 2ピクセル離れていて乗っていないので、角を曲がったとは扱わず、線1へ移ること
+    movePointerToPixel(46, 16);
+    movePointerToPixel(46, 18);
+
+    assert.deepStrictEqual(activeWires(harness), ['1']);
+  });
+
+  test('should keep following a wire from its vertical part onto its horizontal part across the next lane', () => {
+    // 線0は (150, 100) で右へ曲がり、10右のレーンを通る線1の垂直線をアークで跨ぐ
+    openChart(wireChart({
+      0: [[150, 20, 150, 100], { segment: [150, 100, 250, 100], jumps: [[156, 164]] }],
+      1: [[160, 40, 160, 200]],
+    }));
+    zoom(harness, 7, 'out');
+    // 0.3倍では、線0の垂直部分は画面上で45、角は (45, 30)、線1は48の位置に来る
+    movePointerToPixel(45, 18);
+    assert.deepStrictEqual(activeWires(harness), ['0']);
+
+    // 0.3倍の許容距離は約13.3(4ピクセル)で、隣のレーン(3ピクセル右)を過ぎるまで垂直部分が範囲に残る。
+    // その間に線1の垂直線を横切る。(48, 29) は線1の真上で、線0のアークからは約0.7離れているが、
+    // 曲がった先の部分に乗っているので移らないこと
+    for (const [pixelX, pixelY] of [[45, 30], [46, 30], [47, 30], [48, 30], [48, 29], [49, 30], [51, 30], [55, 30]]) {
+      movePointerToPixel(pixelX, pixelY);
+      assert.deepStrictEqual(activeWires(harness), ['0'], `at pixel (${pixelX}, ${pixelY})`);
+    }
+  });
+
+  test('should move to the vertical wire on the next lane beside the corner of the traced wire', () => {
+    // 線0は (150, 100) から下と右へ伸びる。弧は水平部分の上側に描かれるので、下側から近づく
+    openChart(wireChart({
+      0: [[150, 100, 150, 200], { segment: [150, 100, 250, 100], jumps: [[156, 164]] }],
+      1: [[160, 40, 160, 200]],
+    }));
+    zoom(harness, 7, 'out');
+    // 0.3倍では、線0の垂直部分は画面上で45、水平部分は30の高さ、線1は48の位置に来る
+    movePointerToPixel(45, 32);
+    assert.deepStrictEqual(activeWires(harness), ['0']);
+
+    // 角の2ピクセル手前から、隣のレーンの線1へ移る。線0の水平部分(SVG座標で約6.7)の方が
+    // 垂直部分(10)より近いが、2ピクセル離れていて乗っていないので、線1へ移ること
+    movePointerToPixel(46, 32);
+    movePointerToPixel(48, 32);
+
+    assert.deepStrictEqual(activeWires(harness), ['1']);
   });
 
   test('should keep the traced wire under its bridge when the arc of a parallel wire is equally near', () => {
