@@ -734,7 +734,9 @@ export class SvgContent {
         // drawn が false のものは、弧の下を通る直線である。水平線は弧で上を通るため
         // そこには描かれておらず、見えているのは跨がれる側の垂直線だけになる。
         // この直線は、その線をすでになぞっている間だけ使う(弧に沿わず真っ直ぐ通り抜けるため)。
-        // 新しく線を選ぶときにも使うと、垂直線へ置いたポインタが水平線を選んでしまう
+        // 新しく線を選ぶときにも使うと、垂直線へ置いたポインタが水平線を選んでしまう。
+        //
+        // line は、その線分が載っている直線の位置(水平ならY、垂直ならX)。弧も元の直線の値を持つ
         const wirePieces = [];
         // 線の番号 → その線に属するグループ要素の配列
         const wireGroups = new Map();
@@ -749,8 +751,9 @@ export class SvgContent {
 
           const [startX, startY, endX, endY] = numbers;
           const horizontal = startY === endY;
+          const line = horizontal ? startY : startX;
           const addPiece = (ax, ay, bx, by, drawn) => {
-            wirePieces.push({ wireId, horizontal, drawn, ax, ay, bx, by });
+            wirePieces.push({ wireId, horizontal, drawn, line, ax, ay, bx, by });
           };
 
           const jumps = (group.getAttribute('data-jumps') || '').split(';')
@@ -844,7 +847,9 @@ export class SvgContent {
               : ['vertical'];
             for (const key of keys) {
               if (points[key] === null || distance < points[key].distance) {
-                points[key] = { wireId: piece.wireId, horizontal: piece.horizontal, distance, px, py };
+                points[key] = {
+                  wireId: piece.wireId, horizontal: piece.horizontal, distance, px, py, line: piece.line,
+                };
               }
             }
           }
@@ -893,12 +898,30 @@ export class SvgContent {
          *
          * 距離は描かれている部分まで測る。弧の下の直線を使うのは、なぞっている線だけ。
          *
+         * 基準の線の角を曲がったあと(曲がった先の部分の方が近いとき)は、他の線の候補を
+         * 「曲がる前の部分と同じ直線に載っているもの」に絞る。曲がったあとも元の向きを
+         * しばらく覚えているのは、同じ直線を真っ直ぐ進む線へ譲るためである。
+         * 絞らないと、縮小表示では許容距離が広いので、曲がった先を横切る線の弧まで拾ってしまう。
+         *
          * @param traced - なぞっている向き(tracedDirection の戻り値)
          * @returns 基準にする線の最近点。範囲内に線が無ければ null
          */
         const pickPrimaryWire = (nearest, tolerance, traced) => {
+          // 基準の線の最近点と、曲がる前の部分が載っている直線
+          let own = null;
+          let tracedLine = null;
+          if (traced !== null) {
+            const points = nearest.get(primaryWire.wireId);
+            own = nearerOf(pointOf(points, traced), pointOf(points, !traced));
+            tracedLine = pointOf(points, traced).line;
+          }
+          const turned = own !== null && own.horizontal !== traced;
+
           // 同じ距離のときの優先順(小さいほど優先)
-          //   0: 基準の線の、なぞっている向きの部分。基準を変えない
+          //   0: 基準の線の、なぞっている向きの部分。基準を変えない。
+          //      弧の下の直線もここに含める。橋の下をなぞっていると、隣の線の弧の頂点と
+          //      同じ距離になる点がある。そこで譲ると、弧の下の直線は基準の線でしか
+          //      使えないため、橋を抜けるまで元の線へ戻れなくなる
           //   1: 他の線
           //   2: 基準の線の、曲がった先の部分。真っ直ぐ進む線があればそちらへ譲る
           const rankOf = (candidate) => {
@@ -912,9 +935,12 @@ export class SvgContent {
             if (traced === null) {
               candidate = nearerOf(drawnPointOf(points, true), drawnPointOf(points, false));
             } else if (wireId === primaryWire.wireId) {
-              candidate = nearerOf(pointOf(points, traced), pointOf(points, !traced));
+              candidate = own;
             } else {
               candidate = drawnPointOf(points, traced);
+              if (turned && candidate !== null && candidate.line !== tracedLine) {
+                candidate = null;
+              }
             }
             if (candidate === null || candidate.distance > tolerance) { return; }
 
@@ -983,7 +1009,12 @@ export class SvgContent {
 
           // 基準の線と同じ位置に重ねて描かれている線は見分けられないため、まとめて強調する。
           // 比べるのは、なぞっている向きの部分同士の最近点。重なっている線は弧も共有するので、
-          // 弧の下の直線も含めて比べる(含めないと、弧の下を通る間だけ相手が外れる)
+          // 弧の下の直線も含めて比べる(含めないと、弧の下を通る間だけ相手が外れる)。
+          //
+          // 「重なっている線は弧も共有する」はレンダラの描画結果に頼った前提である。
+          // 線は1つのデータ行にしか繋がらないので、自分の垂直線を同じ直線上の線に跨がれる
+          // ことがなく、重なる区間では跨ぐ垂直線が一致する(render_main のテストで確かめている)。
+          // 弧の形が違う線同士が同じ直線に重なるようになったら、ここは描かれた形同士で比べること
           const anchor = pointOf(nearest.get(primaryWire.wireId), primaryWire.horizontal);
           const wireIds = [];
           nearest.forEach((points, wireId) => {
@@ -1008,6 +1039,9 @@ export class SvgContent {
             updateWireHover();
           });
           svgPane.addEventListener('scroll', updateWireHover);
+          // 表領域は既定でウィンドウの高さに対する割合で決まるため、
+          // ウィンドウの大きさを変えると、その下にあるチャートの位置がずれる
+          window.addEventListener('resize', updateWireHover);
         }
 
         // ズーム倍率とスクロール位置を初期状態へ戻す
@@ -1102,6 +1136,8 @@ export class SvgContent {
             if (!isResizing) { return; }
             tablePaneHeight = Math.max(minPaneHeight, startHeight + e.clientY - startY);
             tablePane.style.flex = \`0 0 \${tablePaneHeight}px\`;
+            // 表領域の高さが変わると、その下にあるチャートの位置がずれる
+            updateWireHover();
           });
 
           document.addEventListener('mouseup', () => {

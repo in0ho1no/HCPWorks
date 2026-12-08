@@ -1503,6 +1503,71 @@ suite('SvgContent - Webview runtime - wire hover with zoom and scroll', () => {
     assert.deepStrictEqual(activeWires(harness), ['2']);
   });
 
+  test('should keep following a wire around its corner past the arc of a crossing wire when zoomed out', () => {
+    // 線0は (160, 50) で下へ曲がる。その垂直線を、10下を通る線1がアークで跨ぐ(頂点は (160, 56))。
+    // 同じ処理が入力と出力の両方を持つと、この位置関係になる
+    openChart(wireChart({
+      0: [[160, 50, 160, 120], [100, 50, 160, 50]],
+      1: [{ segment: [100, 60, 200, 60], jumps: [[156, 164]] }],
+    }));
+    zoom(harness, 5, 'out');
+    movePointerOnChart(130, 50);
+    movePointerOnChart(160, 50);
+    assert.deepStrictEqual(activeWires(harness), ['0']);
+
+    // 0.5倍の許容距離は8なので、角を曲がったあとも水平部分がしばらく範囲に残る。
+    // その間に線1のアークを通るが、同じ直線の続きではないので移らないこと
+    for (const [x, y] of [[160, 52], [160.5, 55], [160, 56], [160.5, 57], [160, 60], [160, 70]]) {
+      movePointerOnChart(x, y);
+      assert.deepStrictEqual(activeWires(harness), ['0'], `at (${x}, ${y})`);
+    }
+  });
+
+  test('should keep the traced wire under its bridge when the arc of a parallel wire is equally near', () => {
+    // 線1と線2は10離れて平行に走り、どちらも線0の垂直線を同じ位置で跨ぐ。
+    // 同じ処理の入力と出力の線は、この位置関係になる
+    openChart(wireChart({
+      0: [[150, 20, 150, 120]],
+      1: [{ segment: [100, 50, 200, 50], jumps: [[146, 154]] }],
+      2: [{ segment: [100, 60, 200, 60], jumps: [[146, 154]] }],
+    }));
+    movePointerOnChart(130, 53);
+    assert.deepStrictEqual(activeWires(harness), ['1']);
+
+    // 橋の真下では、線1は弧の下の直線まで3、線2は弧の頂点 (150, 56) まで3で、同じ距離になる。
+    // ここで線2へ譲ると、弧の下の直線は基準の線でしか使えないため、橋を抜けるまで線1へ戻れない
+    for (const x of [148, 150, 152, 156]) {
+      movePointerOnChart(x, 53);
+      assert.deepStrictEqual(activeWires(harness), ['1'], `at (${x}, 53)`);
+    }
+  });
+
+  test('should re-evaluate the highlight when the window is resized', () => {
+    movePointerOnChart(150, 50);
+    assert.deepStrictEqual(activeWires(harness), ['7']);
+
+    // 表領域は既定でウィンドウの高さの40%を占めるため、高さが変わるとチャートの位置がずれる。
+    // このときポインタもスクロール位置も動かない
+    chartOrigin = { left: chartOrigin.left, top: chartOrigin.top + 100 };
+    harness.window.dispatchEvent(new harness.window.Event('resize'));
+
+    assert.deepStrictEqual(activeWires(harness), []);
+  });
+
+  test('should re-evaluate the highlight while the table pane is resized by the splitter', () => {
+    movePointerOnChart(150, 50);
+    assert.deepStrictEqual(activeWires(harness), ['7']);
+
+    // 表領域を広げると、その下にあるチャートが押し下げられる
+    const window = harness.window;
+    harness.element('splitter').dispatchEvent(new window.MouseEvent('mousedown', { clientY: 100, bubbles: true }));
+    chartOrigin = { left: chartOrigin.left, top: chartOrigin.top + 100 };
+    window.document.dispatchEvent(new window.MouseEvent('mousemove', { clientY: 200, bubbles: true }));
+    window.document.dispatchEvent(new window.MouseEvent('mouseup', { bubbles: true }));
+
+    assert.deepStrictEqual(activeWires(harness), []);
+  });
+
   test('should follow the jump arc of a chart drawn by the renderer', () => {
     // procA の水平線が procB の垂直線をジャンプアークで跨ぐ配置
     const lineInfo = (text: string) =>
