@@ -1375,6 +1375,21 @@ suite('SvgContent - Webview runtime - wire hover with zoom and scroll', () => {
     assert.deepStrictEqual(activeWires(harness), ['7']);
   });
 
+  test('should keep the outer tip of the thickened corner in reach', () => {
+    zoom(harness, 50, 'in');
+    assert.strictEqual(scaleOf().toFixed(1), '6.0');
+
+    // 角 (200, 50) をなぞっている
+    movePointerToPixel(1200, 300);
+    assert.deepStrictEqual(activeWires(harness), ['7']);
+
+    // 強調中の線は幅3で端が角キャップなので、角の外側は右へ1.5・上へ1.5の位置まで塗られている。
+    // 角からの距離は約2.12で、線の脇(1.5)より遠い。6倍では1.5が9ピクセルにあたる
+    movePointerToPixel(1209, 291);
+
+    assert.deepStrictEqual(activeWires(harness), ['7']);
+  });
+
   test('should follow the chart when it is scrolled under a resting pointer', () => {
     movePointerOnChart(150, 50);
     assert.deepStrictEqual(activeWires(harness), ['7']);

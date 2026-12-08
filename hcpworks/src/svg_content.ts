@@ -50,8 +50,12 @@ export class SvgContent {
    *
    * 拡大すると画面ピクセル基準の距離はSVG座標では小さくなり、
    * 強調して太くなった線の上に居るのに対象から外れてしまう。
+   *
+   * 強調中の線は幅3で、端は角キャップ(square)にしている。
+   * 線の脇は線から1.5までだが、角の外側の先端は端点から 1.5×√2 ≒ 2.12 まで塗られる。
+   * これを覆い、ポインタの位置が整数ピクセルに丸められる分の余裕を足した値にしている。
    */
-  public static readonly WIRE_HOVER_MIN_TOLERANCE = 2;
+  public static readonly WIRE_HOVER_MIN_TOLERANCE = 2.5;
 
   /**
    * 接続線の上にポインタが乗っているとみなす距離(画面上のピクセル)
@@ -412,7 +416,8 @@ export class SvgContent {
 
           /* 接続線のホバー強調
              エクスポートは #svgContainer 内のSVGだけを直列化して画像化するため、
-             ここのスタイルは出力画像へ反映されない */
+             ここのスタイルは出力画像へ反映されない。
+             太さや端の形を変えるときは WIRE_HOVER_MIN_TOLERANCE も見直すこと */
           .${SvgContent.WIRE_ACTIVE_CLASS} line,
           .${SvgContent.WIRE_ACTIVE_CLASS} path {
             stroke-width: 3;
