@@ -996,6 +996,36 @@ const BRANCHING_WIRES: WireChart = {
 };
 
 /**
+ * 同じ直線を共有したあと片方だけが下へ曲がり、その垂直線を別の線が弧で跨ぐチャート
+ *
+ * 共有区間は x=160..200。曲がる線は x=160 で下へ曲がり、真っ直ぐ進む線は x=100 まで続く。
+ * 10下を通る線が、曲がる線の垂直線を弧で跨ぐ(弧は x=156..164、頂点は (160, 56))。
+ * 重なっている線のどれを基準にするかは並び順で決まるので、両方の並びで確かめる
+ */
+const CROSSED_BRANCH_CASES: { order: string; chart: WireChart; straight: string; turning: string }[] = [
+  {
+    order: 'the straight wire first',
+    chart: {
+      0: [[100, 50, 200, 50]],
+      1: [[160, 50, 160, 120], [160, 50, 200, 50]],
+      2: [{ segment: [100, 60, 200, 60], jumps: [[156, 164]] }],
+    },
+    straight: '0',
+    turning: '1',
+  },
+  {
+    order: 'the turning wire first',
+    chart: {
+      0: [[160, 50, 160, 120], [160, 50, 200, 50]],
+      1: [[100, 50, 200, 50]],
+      2: [{ segment: [100, 60, 200, 60], jumps: [[156, 164]] }],
+    },
+    straight: '1',
+    turning: '0',
+  },
+];
+
+/**
  * 垂直線(線0)を、水平線(線1)がジャンプアークで跨ぐチャート
  *
  * 交差は x=150。アークは x=146..154 を占め、頂点は直線から4離れた (150, 46)
@@ -1194,6 +1224,84 @@ suite('SvgContent - Webview runtime - wire hover', () => {
 
     // 共有区間から離れたので、線1は外れていること
     assert.deepStrictEqual(activeWires(harness), ['0']);
+  });
+
+  for (const { order, chart, straight, turning } of CROSSED_BRANCH_CASES) {
+    const shared = [straight, turning].sort();
+
+    test(`should follow the wire that turns away from a shared line (${order})`, () => {
+      harness = createWebview({ svg: wireChart(chart) });
+
+      // 共有区間を角までなぞる
+      for (const clientX of [190, 170, 161, 160]) {
+        movePointer(harness, clientX, 50);
+        assert.deepStrictEqual(activeWires(harness), shared, `at x=${clientX}`);
+      }
+
+      // 角を曲がり、曲がる線の垂直線の真上を下る。共有していた直線が範囲内にある間は2本とも強調される。
+      // y=54 では、垂直線を跨ぐ弧(頂点は y=56)の方が共有していた直線より近いが、弧の線へは移らないこと
+      for (const clientY of [51, 52, 53, 54]) {
+        movePointer(harness, 160, clientY);
+        assert.deepStrictEqual(activeWires(harness), shared, `at y=${clientY}`);
+      }
+
+      // その先は曲がる線だけになること。弧を横切る間も、弧の線へは移らない
+      for (const clientY of [55, 56, 58, 60, 62, 66, 100]) {
+        movePointer(harness, 160, clientY);
+        assert.deepStrictEqual(activeWires(harness), [turning], `at y=${clientY}`);
+      }
+    });
+
+    test(`should follow the wire that turns away even when the pointer skips pixels (${order})`, () => {
+      harness = createWebview({ svg: wireChart(chart) });
+      movePointer(harness, 170, 50);
+
+      // 共有区間から、曲がる線の垂直線の上へ一度に移る。弧の頂点まで2、共有していた直線まで4の位置
+      movePointer(harness, 160, 54);
+
+      assert.deepStrictEqual(activeWires(harness), shared);
+    });
+
+    test(`should keep the wire that goes straight past the branch (${order})`, () => {
+      harness = createWebview({ svg: wireChart(chart) });
+
+      // 線の真上と、垂直線がある側へ1ずれた位置の2通りでなぞる
+      for (const clientY of [50, 51]) {
+        for (const clientX of [190, 170, 161, 160]) {
+          movePointer(harness, clientX, clientY);
+          assert.deepStrictEqual(activeWires(harness), shared, `at (${clientX}, ${clientY})`);
+        }
+
+        // 分岐点を過ぎたら、真っ直ぐ進む線だけになること
+        for (const clientX of [159, 158, 156, 150, 120]) {
+          movePointer(harness, clientX, clientY);
+          assert.deepStrictEqual(activeWires(harness), [straight], `at (${clientX}, ${clientY})`);
+        }
+
+        harness.element('svgPane').dispatchEvent(new harness.window.MouseEvent('mouseleave'));
+      }
+    });
+  }
+
+  test('should not move to the arc of the wire on the next line while tracing off the line', () => {
+    // 線0の10下を線1が通り、x=156..164 で弧を描く(頂点は (160, 56))
+    harness = createWebview({
+      svg: wireChart({
+        0: [[100, 50, 200, 50]],
+        1: [{ segment: [100, 60, 200, 60], jumps: [[156, 164]] }],
+      }),
+    });
+
+    // 線0から、許容距離いっぱいの4ずれた位置をなぞる。弧のそばでは線1の弧(頂点まで2)の方が近いが、
+    // 弧へ移ると、弧を抜けるまで線0へ戻れなくなる。なぞっている間は弧へ移らないこと
+    for (const clientX of [120, 150, 156, 158, 160, 162, 164, 170, 190]) {
+      movePointer(harness, clientX, 54);
+      assert.deepStrictEqual(activeWires(harness), ['0'], `at x=${clientX}`);
+    }
+
+    // 線0が範囲から外れれば、弧の線が選ばれること
+    movePointer(harness, 160, 55);
+    assert.deepStrictEqual(activeWires(harness), ['1']);
   });
 
   test('should take the new direction after the corner so that crossing wires are still ignored', () => {
@@ -1439,7 +1547,7 @@ suite('SvgContent - Webview runtime - wire hover with zoom and scroll', () => {
     movePointerOnChart(130, 50);
     assert.deepStrictEqual(activeWires(harness), ['1']);
 
-    // アークの上をなぞる。頂点は直線から4離れており、2倍表示での許容距離(2)より遠い。
+    // アークの上をなぞる。頂点は直線から4離れており、2倍表示での許容距離(2.5)より遠い。
     // 頂点の真下には線0が通っているが、そちらへ移らないこと
     for (const degrees of [180, 135, 110, 90, 45, 0]) {
       movePointerOnChart(...pointOnArc(150, 50, 4, 4, degrees));
