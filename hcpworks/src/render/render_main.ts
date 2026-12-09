@@ -551,12 +551,30 @@ export class SVGRenderer {
         y2: Math.max(wire.vertical!.start.y, wire.vertical!.end.y),
       }));
 
+    /**
+     * 線分のSVGを、所属するワイヤーの番号と座標を持つグループで包む
+     *
+     * 垂直線と水平線は別パスで出力するため、1本のワイヤーを1つの要素にまとめられない。
+     * 線分ごとに同じ番号を持たせ、Webview側でまとめて扱えるようにする。
+     *
+     * @param wire 所属するワイヤー
+     * @param segment 線分
+     * @param svgText 線分のSVG文字列
+     * @param jumps 線分が持つジャンプ区間
+     * @returns グループで包んだSVG文字列
+     */
+    const wrapSegment = (wire: RoutedWire, segment: Wire, svgText: string, jumps: JumpSpan[] = []): string => {
+      return SvgFigureLines.wireSegmentGroup(
+        wire.spec.ordinal, segment.start.x, segment.start.y, segment.end.x, segment.end.y, svgText, jumps
+      );
+    };
+
     // 1パス目: 処理部とデータ部を結ぶ垂直線
     for (const wire of wires) {
       if (wire.vertical !== null) {
-        this._svgText.push(SvgFigureLines.drawLineV(
+        this._svgText.push(wrapSegment(wire, wire.vertical, SvgFigureLines.drawLineV(
           wire.vertical.start.x, wire.vertical.start.y, wire.vertical.wireHeight(), wire.color
-        ));
+        )));
       }
     }
 
@@ -582,18 +600,20 @@ export class SVGRenderer {
       const drawExitMethod = wire.spec.isInData
         ? SvgFigureLines.drawArrowLWithJumps
         : SvgFigureLines.drawLineHWithJumps;
-      this._svgText.push(drawExitMethod(
-        wire.exit.start.x, wire.exit.start.y, wire.exit.wireWidth(), horizontalJumps(wire.exit), wire.color
-      ));
+      const exitJumps = horizontalJumps(wire.exit);
+      this._svgText.push(wrapSegment(wire, wire.exit, drawExitMethod(
+        wire.exit.start.x, wire.exit.start.y, wire.exit.wireWidth(), exitJumps, wire.color
+      ), exitJumps));
 
       // データ部への水平線(出力はデータ側に矢頭)
       const drawEnterMethod = wire.spec.isInData
         ? SvgFigureLines.drawLineHWithJumps
         : SvgFigureLines.drawArrowRWithJumps;
       for (const enter of wire.enters) {
-        this._svgText.push(drawEnterMethod(
-          enter.start.x, enter.start.y, enter.wireWidth(), horizontalJumps(enter), wire.color
-        ));
+        const enterJumps = horizontalJumps(enter);
+        this._svgText.push(wrapSegment(wire, enter, drawEnterMethod(
+          enter.start.x, enter.start.y, enter.wireWidth(), enterJumps, wire.color
+        ), enterJumps));
       }
     }
   }
