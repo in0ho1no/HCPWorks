@@ -1273,27 +1273,29 @@ suite('SvgContent - Webview runtime - wire hover', () => {
       assert.deepStrictEqual(activeWires(harness), shared);
     });
 
-    test(`should hand over to the turning wire when the pointer skips out of reach of the straight wire (${order})`, () => {
-      // 垂直線の真上と、角の内側へ1ずれた位置の2通りで下る。
-      // 共有していた直線まで4の位置から、6または7の位置へ一度に進む
-      for (const clientX of [160, 161]) {
-        for (const landingY of [56, 57]) {
+    // 垂直線の真上と、角の内側へ1ずれた位置の2通りで下る。
+    // 共有していた直線まで4の位置から、6または7の位置へ一度に進む。
+    // 組ごとに test を分けるのは、teardown の後始末と実行時エラーの確認を、すべての Webview に掛けるため
+    for (const clientX of [160, 161]) {
+      for (const landingY of [56, 57]) {
+        const skip = `${order}, x=${clientX}, landing at y=${landingY}`;
+
+        test(`should hand over to the turning wire when the pointer skips out of reach of the straight wire (${skip})`, () => {
           harness = createWebview({ svg: wireChart(chart) });
-          const at = `x=${clientX}, landing at y=${landingY}`;
           movePointer(harness, 170, 50);
           movePointer(harness, clientX, 50);
           movePointer(harness, clientX, 54);
-          assert.deepStrictEqual(activeWires(harness), shared, `before the skip (${at})`);
+          assert.deepStrictEqual(activeWires(harness), shared, 'before the skip');
 
           // 着いた位置では真っ直ぐ進む線が範囲から外れ、弧(頂点は y=56)が曲がる線と同じか、より近い。
           // 基準が真っ直ぐ進む線だった並びでも、一緒に強調していた曲がる線を追い続けること
           for (const clientY of [landingY, 58, 60, 62, 66, 100]) {
             movePointer(harness, clientX, clientY);
-            assert.deepStrictEqual(activeWires(harness), [turning], `at y=${clientY} (${at})`);
+            assert.deepStrictEqual(activeWires(harness), [turning], `at y=${clientY}`);
           }
-        }
+        });
       }
-    });
+    }
 
     test(`should keep the wire that goes straight past the branch (${order})`, () => {
       harness = createWebview({ svg: wireChart(chart) });
