@@ -912,6 +912,40 @@ export class SvgContent {
         };
 
         /**
+         * 基準の線が範囲から外れたとき、一緒に強調していた線が範囲内にあれば、基準をその線へ引き継ぐ
+         *
+         * 同じ直線に重なる線は、並びが先の線を基準にしている。重なりが角で別れるとき、
+         * 基準が真っ直ぐ進む方の線だと、曲がる線を追うポインタは、角から許容距離だけ進んだところで
+         * 基準の線の範囲から外れる。そこで「なぞっていない」扱いに戻ると最寄りの線を選び直すので、
+         * 横切る線の弧のそばでは弧へ強調が移り、今度はその線を保ってしまう。
+         * ポインタが1ピクセルずつ動く間は、範囲から外れた最初の位置で曲がる線の方が弧より近く、
+         * そちらが選ばれる。数ピクセル飛ぶと、最初の位置が弧の頂点やその脇になる。
+         *
+         * 一緒に強調していた線は、ポインタから見れば同じ1本なので、なぞり続けているものとして扱う。
+         * どの線が基準だったかで結果が変わらないようにするための処理で、基準の線が範囲内にある間は
+         * 何もしない(範囲内でも近い方へ基準を移すと、分岐点を真っ直ぐ通り抜ける線が途切れる)。
+         */
+        const handOverPrimaryWire = (nearest, tolerance) => {
+          if (!primaryWire || tracedDirection(nearest, tolerance) !== null) { return; }
+
+          let follower = null;
+          activeWireIds.forEach((wireId) => {
+            const points = nearest.get(wireId);
+            const point = nearerOf(pointOf(points, primaryWire.horizontal), pointOf(points, !primaryWire.horizontal));
+            if (point !== null && point.distance <= tolerance
+              && (follower === null || point.distance < follower.distance)) {
+              follower = point;
+            }
+          });
+          // 向きは、新しく線を選んだときと同じく、最も近い部分のものにする。
+          // 覚えていた向きのままにすると、引き継いだ線が同じ向きの部分をもう1つ持つとき
+          // (短い垂直線の両端から水平線が出ている形)、そちらをなぞっていることになってしまう
+          if (follower !== null) {
+            primaryWire = { wireId: follower.wireId, horizontal: follower.horizontal };
+          }
+        };
+
+        /**
          * 強調の基準にする線を選ぶ
          *
          * 基本は最も近い線を選ぶ。ただし線をなぞっている間は、他の線については
@@ -1038,6 +1072,7 @@ export class SvgContent {
           const tolerance = Math.max(wireHoverTolerancePx / scale, wireHoverMinTolerance);
 
           const nearest = nearestPointsByWire(x, y);
+          handOverPrimaryWire(nearest, tolerance);
           const traced = tracedDirection(nearest, tolerance);
           const primary = pickPrimaryWire(nearest, tolerance, traced, wireHoverOnLinePx / scale);
           if (!primary) {

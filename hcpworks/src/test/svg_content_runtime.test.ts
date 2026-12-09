@@ -1000,7 +1000,8 @@ const BRANCHING_WIRES: WireChart = {
  *
  * 共有区間は x=160..200。曲がる線は x=160 で下へ曲がり、真っ直ぐ進む線は x=100 まで続く。
  * 10下を通る線が、曲がる線の垂直線を弧で跨ぐ(弧は x=156..164、頂点は (160, 56))。
- * 重なっている線のどれを基準にするかは並び順で決まるので、両方の並びで確かめる
+ * 重なっている線のどれを基準にするかは並び順で決まるので、どちらが先の並びでも確かめる。
+ * 同じ距離の線からは並びが先のものを選ぶので、横切る線が曲がる線より先に来る並びも加える
  */
 const CROSSED_BRANCH_CASES: { order: string; chart: WireChart; straight: string; turning: string }[] = [
   {
@@ -1022,6 +1023,16 @@ const CROSSED_BRANCH_CASES: { order: string; chart: WireChart; straight: string;
     },
     straight: '1',
     turning: '0',
+  },
+  {
+    order: 'the crossing wire before the turning wire',
+    chart: {
+      0: [[100, 50, 200, 50]],
+      1: [{ segment: [100, 60, 200, 60], jumps: [[156, 164]] }],
+      2: [[160, 50, 160, 120], [160, 50, 200, 50]],
+    },
+    straight: '0',
+    turning: '2',
   },
 ];
 
@@ -1262,6 +1273,28 @@ suite('SvgContent - Webview runtime - wire hover', () => {
       assert.deepStrictEqual(activeWires(harness), shared);
     });
 
+    test(`should hand over to the turning wire when the pointer skips out of reach of the straight wire (${order})`, () => {
+      // 垂直線の真上と、角の内側へ1ずれた位置の2通りで下る。
+      // 共有していた直線まで4の位置から、6または7の位置へ一度に進む
+      for (const clientX of [160, 161]) {
+        for (const landingY of [56, 57]) {
+          harness = createWebview({ svg: wireChart(chart) });
+          const at = `x=${clientX}, landing at y=${landingY}`;
+          movePointer(harness, 170, 50);
+          movePointer(harness, clientX, 50);
+          movePointer(harness, clientX, 54);
+          assert.deepStrictEqual(activeWires(harness), shared, `before the skip (${at})`);
+
+          // 着いた位置では真っ直ぐ進む線が範囲から外れ、弧(頂点は y=56)が曲がる線と同じか、より近い。
+          // 基準が真っ直ぐ進む線だった並びでも、一緒に強調していた曲がる線を追い続けること
+          for (const clientY of [landingY, 58, 60, 62, 66, 100]) {
+            movePointer(harness, clientX, clientY);
+            assert.deepStrictEqual(activeWires(harness), [turning], `at y=${clientY} (${at})`);
+          }
+        }
+      }
+    });
+
     test(`should keep the wire that goes straight past the branch (${order})`, () => {
       harness = createWebview({ svg: wireChart(chart) });
 
@@ -1282,6 +1315,32 @@ suite('SvgContent - Webview runtime - wire hover', () => {
       }
     });
   }
+
+  test('should take the direction of the nearest part when handing over to the turning wire', () => {
+    // 線0は y=50 を真っ直ぐ進む。線1は x=160 で下へ曲がり、10下の y=60 で左へ曲がる。
+    // 線2は y=60 を真っ直ぐ進み、線1の2つ目の水平線と重なる
+    harness = createWebview({
+      svg: wireChart({
+        0: [[100, 50, 200, 50]],
+        1: [[160, 50, 160, 60], [160, 50, 200, 50], [100, 60, 160, 60]],
+        2: [[100, 60, 200, 60]],
+      }),
+    });
+    movePointer(harness, 170, 50);
+    movePointer(harness, 161, 50);
+    movePointer(harness, 161, 54);
+    assert.deepStrictEqual(activeWires(harness), ['0', '1']);
+
+    // 線0が範囲から外れる位置へ一度に進み、基準を線1へ引き継ぐ。
+    // 線1の2つ目の水平線も範囲内にあるが、近いのは垂直線なので、垂直線をなぞっている扱いになること
+    movePointer(harness, 161, 57);
+    assert.deepStrictEqual(activeWires(harness), ['1']);
+
+    // 垂直線の端まで進む。線2の真上に来るが、垂直線をなぞっている間は横切る線なので、線1を保つこと。
+    // 水平線をなぞっている扱いだと、同じ直線に載っている線2の方が近いので、そちらへ移ってしまう
+    movePointer(harness, 161, 60);
+    assert.deepStrictEqual(activeWires(harness), ['1']);
+  });
 
   test('should not move to the arc of the wire on the next line while tracing off the line', () => {
     // 線0の10下を線1が通り、x=156..164 で弧を描く(頂点は (160, 56))
