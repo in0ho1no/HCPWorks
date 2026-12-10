@@ -1,5 +1,5 @@
-// @ts-nocheck
-import { maxScale, minScale, restoreScrollPosition } from './view_state';
+import { maxScale, minScale, restoreScrollPosition, ViewState } from './view_state';
+import { PreviewElements } from './webview_types';
 
 // スケーリング速度
 const scaleSpeed = 0.1;
@@ -14,12 +14,16 @@ const scaleSpeed = 0.1;
  * @param onChange - 倍率やスクロール位置を変えた直後に呼ぶ関数
  * @returns resetView: ズーム倍率とスクロール位置を初期状態へ戻す関数
  */
-export function createZoom(elements, view, { onChange }) {
+export function createZoom(
+  elements: PreviewElements,
+  view: ViewState,
+  { onChange }: { onChange: () => void }
+): { resetView: () => void } {
   const { container, svgPane, tablePane } = elements;
 
   // ズーム倍率とスクロール位置を初期状態へ戻す
   // 拡大したまま位置を見失った場合の復帰手段として用いる
-  const resetView = () => {
+  const resetView = (): void => {
     view.setScale(1);
     container.style.transform = 'scale(1)';
     restoreScrollPosition(svgPane, { left: 0, top: 0 });

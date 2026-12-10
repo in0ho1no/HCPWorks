@@ -1,5 +1,59 @@
-// @ts-nocheck
 import { DiagramDefine } from '../render/render_define';
+
+/** 接続線を形作る線分(SVG座標) */
+export interface WirePiece {
+  /** この線分が属する線の番号 */
+  wireId: string;
+
+  /** 水平な部分か。弧を折れ線にしたものは、それが属する水平線と同じ「水平」として扱う */
+  horizontal: boolean;
+
+  /** 描かれているか。false は、弧の下を通る直線(そこには描かれていない) */
+  drawn: boolean;
+
+  /** 弧を折れ線にしたものか */
+  arc: boolean;
+
+  /** この線分が載っている直線の位置(水平ならY、垂直ならX)。弧も元の直線の値を持つ */
+  line: number;
+
+  ax: number;
+  ay: number;
+  bx: number;
+  by: number;
+}
+
+/** 線の上で、ポインタに最も近い点 */
+export interface NearestPoint {
+  wireId: string;
+
+  /** 最近点が載っている部分の向き */
+  horizontal: boolean;
+
+  /** ポインタからの距離(SVG座標) */
+  distance: number;
+
+  px: number;
+  py: number;
+
+  /** 最近点が載っている直線の位置(WirePiece の line) */
+  line: number;
+}
+
+/** 1本の線について、向き別に求めた最近点。該当する部分を持たなければ null */
+export interface NearestPoints {
+  /** 水平な部分(弧の下の直線を含む) */
+  horizontal: NearestPoint | null;
+
+  /** 水平な部分のうち、描かれているもの(弧を含む) */
+  drawnHorizontal: NearestPoint | null;
+
+  /** 水平な部分のうち、直線として描かれているもの(弧を除く) */
+  straightHorizontal: NearestPoint | null;
+
+  /** 垂直な部分 */
+  vertical: NearestPoint | null;
+}
 
 const wireClass = DiagramDefine.WIRE_CLASS;
 
@@ -13,7 +67,7 @@ const wireJumpArcDivisions = 12;
  * @param container - チャートのSVGを含む要素
  * @returns wirePieces: 線分の一覧 / wireGroups: 線の番号 → その線に属するグループ要素の配列
  */
-export function collectWirePieces(container) {
+export function collectWirePieces(container: HTMLElement): { wirePieces: WirePiece[]; wireGroups: Map<string, Element[]> } {
   // 接続線を形作る線分の一覧(SVG座標)。座標はレンダラが属性へ書き出している。
   // 水平線・垂直線のほか、交差部を跨ぐ弧を折れ線にしたものを含む。
   // 弧の折れ線は、それが属する水平線と同じ「水平」の向きとして扱う。
@@ -25,10 +79,10 @@ export function collectWirePieces(container) {
   //
   // line は、その線分が載っている直線の位置(水平ならY、垂直ならX)。弧も元の直線の値を持つ。
   // arc は、弧を折れ線にしたものかどうか
-  const wirePieces = [];
+  const wirePieces: WirePiece[] = [];
   // 線の番号 → その線に属するグループ要素の配列
-  const wireGroups = new Map();
-  const parseNumbers = (text) => text.split(',').map(Number);
+  const wireGroups = new Map<string, Element[]>();
+  const parseNumbers = (text: string): number[] => text.split(',').map(Number);
 
   container.querySelectorAll('.' + wireClass).forEach((group) => {
     const wireId = group.getAttribute('data-wire');
@@ -40,7 +94,7 @@ export function collectWirePieces(container) {
     const [startX, startY, endX, endY] = numbers;
     const horizontal = startY === endY;
     const line = horizontal ? startY : startX;
-    const addPiece = (ax, ay, bx, by, drawn, arc = false) => {
+    const addPiece = (ax: number, ay: number, bx: number, by: number, drawn: boolean, arc = false): void => {
       wirePieces.push({ wireId, horizontal, drawn, arc, line, ax, ay, bx, by });
     };
 
@@ -82,14 +136,15 @@ export function collectWirePieces(container) {
     if (!wireGroups.has(wireId)) {
       wireGroups.set(wireId, []);
     }
-    wireGroups.get(wireId).push(group);
+    // すぐ上で、無ければ入れている
+    wireGroups.get(wireId)!.push(group);
   });
 
   return { wirePieces, wireGroups };
 }
 
 /** 線分の上で、指定位置に最も近い点を求める */
-const closestPointOn = (piece, x, y) => {
+const closestPointOn = (piece: WirePiece, x: number, y: number): { px: number; py: number } => {
   // 水平線と垂直線は、座標を線分の範囲へ収めるだけで求まる。
   // 計算誤差が入らないので、同じ直線上に重なる線同士で距離が厳密に一致する
   if (piece.ax === piece.bx || piece.ay === piece.by) {
@@ -115,8 +170,8 @@ const closestPointOn = (piece, x, y) => {
  *   - straightHorizontal: 水平な部分のうち、直線として描かれているもの(弧を除く)
  *   - vertical: 垂直な部分
  */
-export const nearestPointsByWire = (wirePieces, x, y) => {
-  const nearest = new Map();
+export const nearestPointsByWire = (wirePieces: WirePiece[], x: number, y: number): Map<string, NearestPoints> => {
+  const nearest = new Map<string, NearestPoints>();
   for (const piece of wirePieces) {
     const { px, py } = closestPointOn(piece, x, y);
     const distance = Math.hypot(x - px, y - py);
@@ -126,7 +181,7 @@ export const nearestPointsByWire = (wirePieces, x, y) => {
       points = { horizontal: null, drawnHorizontal: null, straightHorizontal: null, vertical: null };
       nearest.set(piece.wireId, points);
     }
-    let keys = ['vertical'];
+    let keys: (keyof NearestPoints)[] = ['vertical'];
     if (piece.horizontal) {
       keys = ['horizontal'];
       if (piece.drawn) { keys.push('drawnHorizontal'); }
@@ -144,16 +199,16 @@ export const nearestPointsByWire = (wirePieces, x, y) => {
 };
 
 /** 指定の向きの最近点を取り出す。なぞっている線に対して使う(弧の下の直線を含む) */
-export const pointOf = (points, horizontal) => horizontal ? points.horizontal : points.vertical;
+export const pointOf = (points: NearestPoints, horizontal: boolean): NearestPoint | null => horizontal ? points.horizontal : points.vertical;
 
 /** 指定の向きの最近点を、描かれている部分だけから取り出す */
-export const drawnPointOf = (points, horizontal) => horizontal ? points.drawnHorizontal : points.vertical;
+export const drawnPointOf = (points: NearestPoints, horizontal: boolean): NearestPoint | null => horizontal ? points.drawnHorizontal : points.vertical;
 
 /** 指定の向きの最近点を、直線として描かれている部分だけから取り出す(弧を除く) */
-export const straightPointOf = (points, horizontal) => horizontal ? points.straightHorizontal : points.vertical;
+export const straightPointOf = (points: NearestPoints, horizontal: boolean): NearestPoint | null => horizontal ? points.straightHorizontal : points.vertical;
 
 /** 2つの最近点のうち近い方を返す。同じ距離なら preferred を採る */
-export const nearerOf = (preferred, other) => {
+export const nearerOf = (preferred: NearestPoint | null, other: NearestPoint | null): NearestPoint | null => {
   if (preferred === null) { return other; }
   return other === null || preferred.distance <= other.distance ? preferred : other;
 };

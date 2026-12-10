@@ -1,6 +1,8 @@
-// @ts-nocheck
 import { WebviewDefine } from './webview_define';
-import { collectWirePieces, drawnPointOf, nearerOf, nearestPointsByWire, pointOf, straightPointOf } from './wire_geometry';
+import { PreviewElements } from './webview_types';
+import {
+  collectWirePieces, drawnPointOf, nearerOf, nearestPointsByWire, pointOf, straightPointOf, NearestPoint, NearestPoints,
+} from './wire_geometry';
 
 // 接続線のホバー強調
 //
@@ -11,6 +13,17 @@ const wireActiveClass = WebviewDefine.WIRE_ACTIVE_CLASS;
 const wireHoverTolerancePx = WebviewDefine.WIRE_HOVER_TOLERANCE_PX;
 const wireHoverMinTolerance = WebviewDefine.WIRE_HOVER_MIN_TOLERANCE;
 const wireHoverOnLinePx = WebviewDefine.WIRE_HOVER_ON_LINE_PX;
+
+/** 強調の基準にしている線と、その線をなぞっている向き */
+interface PrimaryWire {
+  wireId: string;
+
+  /** なぞっている向き。水平なら true、垂直なら false */
+  horizontal: boolean;
+}
+
+/** 線の番号 → その線の向き別の最近点(nearestPointsByWire の戻り値) */
+type NearestByWire = Map<string, NearestPoints>;
 
 /**
  * 接続線のホバー強調を用意する
@@ -23,7 +36,10 @@ const wireHoverOnLinePx = WebviewDefine.WIRE_HOVER_ON_LINE_PX;
  * @returns update: 直近のポインタ位置に基づいて強調をやり直す関数。
  *   ポインタが動かないまま図が動いたとき(ズーム・表領域の高さの変更など)に呼ぶ
  */
-export function createWireHover(elements, getScale) {
+export function createWireHover(
+  elements: Pick<PreviewElements, 'container' | 'svgPane'>,
+  getScale: () => number
+): { update: () => void } {
   const { container, svgPane } = elements;
 
   const chartSvg = container.querySelector('svg');
@@ -31,12 +47,16 @@ export function createWireHover(elements, getScale) {
   const { wirePieces, wireGroups } = collectWirePieces(container);
 
   // 強調の基準にしている線と、その線をなぞっている向き
-  let primaryWire = null;
+  //
+  // この下の関数にある「!」は、型では表せない次の前提を表している。
+  // - なぞっている向き(tracedDirection の戻り値)が null でないとき、基準の線は必ずある
+  // - 基準の線と強調中の線は、線分を持つ線なので、nearestPointsByWire の結果に必ず入っている
+  let primaryWire: PrimaryWire | null = null;
   // 強調中の線の番号
-  let activeWireIds = [];
+  let activeWireIds: string[] = [];
   // 直近のポインタ位置(クライアント座標)
   // スクロールやズームではポインタが動かないまま図だけが動くため、再判定に使う
-  let lastPointer = null;
+  let lastPointer: { clientX: number; clientY: number } | null = null;
 
   /**
    * いま基準にしている線を、どの向きでなぞっているかを求める
@@ -48,13 +68,13 @@ export function createWireHover(elements, getScale) {
    *
    * @returns 水平なら true、垂直なら false。基準の線が範囲内に無ければ null
    */
-  const tracedDirection = (nearest, tolerance) => {
+  const tracedDirection = (nearest: NearestByWire, tolerance: number): boolean | null => {
     const points = primaryWire ? nearest.get(primaryWire.wireId) : undefined;
     if (!points) { return null; }
 
-    const inReach = (point) => point !== null && point.distance <= tolerance;
-    if (inReach(pointOf(points, primaryWire.horizontal))) { return primaryWire.horizontal; }
-    if (inReach(pointOf(points, !primaryWire.horizontal))) { return !primaryWire.horizontal; }
+    const inReach = (point: NearestPoint | null): boolean => point !== null && point.distance <= tolerance;
+    if (inReach(pointOf(points, primaryWire!.horizontal))) { return primaryWire!.horizontal; }
+    if (inReach(pointOf(points, !primaryWire!.horizontal))) { return !primaryWire!.horizontal; }
     return null;
   };
 
@@ -72,13 +92,15 @@ export function createWireHover(elements, getScale) {
    * どの線が基準だったかで結果が変わらないようにするための処理で、基準の線が範囲内にある間は
    * 何もしない(範囲内でも近い方へ基準を移すと、分岐点を真っ直ぐ通り抜ける線が途切れる)。
    */
-  const handOverPrimaryWire = (nearest, tolerance) => {
+  const handOverPrimaryWire = (nearest: NearestByWire, tolerance: number): void => {
     if (!primaryWire || tracedDirection(nearest, tolerance) !== null) { return; }
 
-    let follower = null;
+    // 型は注釈ではなく as で与えている。注釈にすると、下の forEach の中での代入をコンパイラが追えず、
+    // forEach の後では「null のまま」と見なされて、follower の中身を読む行がエラーになる
+    let follower = null as NearestPoint | null;
     activeWireIds.forEach((wireId) => {
-      const points = nearest.get(wireId);
-      const point = nearerOf(pointOf(points, primaryWire.horizontal), pointOf(points, !primaryWire.horizontal));
+      const points = nearest.get(wireId)!;
+      const point = nearerOf(pointOf(points, primaryWire!.horizontal), pointOf(points, !primaryWire!.horizontal));
       if (point !== null && point.distance <= tolerance
         && (follower === null || point.distance < follower.distance)) {
         follower = point;
@@ -126,18 +148,23 @@ export function createWireHover(elements, getScale) {
    * @param onLine - 線の上に乗っているとみなす距離(SVG座標)
    * @returns 基準にする線の最近点。範囲内に線が無ければ null
    */
-  const pickPrimaryWire = (nearest, tolerance, traced, onLine) => {
+  const pickPrimaryWire = (
+    nearest: NearestByWire,
+    tolerance: number,
+    traced: boolean | null,
+    onLine: number
+  ): NearestPoint | null => {
     // 基準の線の最近点と、曲がる前の部分が載っている直線
-    let own = null;
-    let tracedLine = null;
+    let own: NearestPoint | null = null;
+    let tracedLine: number | null = null;
     if (traced !== null) {
-      const points = nearest.get(primaryWire.wireId);
+      const points = nearest.get(primaryWire!.wireId)!;
       own = nearerOf(pointOf(points, traced), pointOf(points, !traced));
-      tracedLine = pointOf(points, traced).line;
+      tracedLine = pointOf(points, traced)!.line;
     }
     // 基準の線の最近点が、曲がった先の部分にあるか。さらに、その部分に乗っているか
     const turned = own !== null && own.horizontal !== traced;
-    const onTurnedPart = turned && own.distance <= onLine;
+    const onTurnedPart = turned && own!.distance <= onLine;
 
     // 同じ距離のときの優先順(小さいほど優先)
     //   0: 基準の線の、なぞっている向きの部分。基準を変えない。
@@ -146,17 +173,17 @@ export function createWireHover(elements, getScale) {
     //      使えないため、橋を抜けるまで元の線へ戻れなくなる
     //   1: 他の線
     //   2: 基準の線の、曲がった先の部分。真っ直ぐ進む線があればそちらへ譲る
-    const rankOf = (candidate) => {
-      if (traced === null || candidate.wireId !== primaryWire.wireId) { return 1; }
+    const rankOf = (candidate: NearestPoint): number => {
+      if (traced === null || candidate.wireId !== primaryWire!.wireId) { return 1; }
       return candidate.horizontal === traced ? 0 : 2;
     };
 
-    let best = null;
+    let best: NearestPoint | null = null;
     nearest.forEach((points, wireId) => {
-      let candidate;
+      let candidate: NearestPoint | null;
       if (traced === null) {
         candidate = nearerOf(drawnPointOf(points, true), drawnPointOf(points, false));
-      } else if (wireId === primaryWire.wireId) {
+      } else if (wireId === primaryWire!.wireId) {
         candidate = own;
       } else {
         candidate = drawnPointOf(points, traced);
@@ -177,12 +204,12 @@ export function createWireHover(elements, getScale) {
   };
 
   /** 強調する線を入れ替える */
-  const setActiveWires = (wireIds) => {
+  const setActiveWires = (wireIds: string[]): void => {
     const unchanged = wireIds.length === activeWireIds.length
       && wireIds.every((wireId, index) => wireId === activeWireIds[index]);
     if (unchanged) { return; }
 
-    const toggle = (targetIds, active) => {
+    const toggle = (targetIds: string[], active: boolean): void => {
       targetIds.forEach((wireId) => {
         (wireGroups.get(wireId) || []).forEach((group) => {
           group.classList.toggle(wireActiveClass, active);
@@ -194,13 +221,13 @@ export function createWireHover(elements, getScale) {
     activeWireIds = wireIds;
   };
 
-  const clearWireHover = () => {
+  const clearWireHover = (): void => {
     primaryWire = null;
     setActiveWires([]);
   };
 
   /** 直近のポインタ位置に基づいて、強調する接続線を更新する */
-  const updateWireHover = () => {
+  const updateWireHover = (): void => {
     if (!chartSvg || wirePieces.length === 0) { return; }
     if (!lastPointer) {
       clearWireHover();
@@ -229,7 +256,7 @@ export function createWireHover(elements, getScale) {
     }
 
     // 同じ線をなぞり続けている間は向きを保つ。別の線へ移ったときは、拾った部分の向きにする
-    const keepsWire = traced !== null && primary.wireId === primaryWire.wireId;
+    const keepsWire = traced !== null && primary.wireId === primaryWire!.wireId;
     primaryWire = { wireId: primary.wireId, horizontal: keepsWire ? traced : primary.horizontal };
 
     // 基準の線と同じ位置に重ねて描かれている線は見分けられないため、まとめて強調する。
@@ -240,10 +267,10 @@ export function createWireHover(elements, getScale) {
     // 線は1つのデータ行にしか繋がらないので、自分の垂直線を同じ直線上の線に跨がれる
     // ことがなく、重なる区間では跨ぐ垂直線が一致する(render_main のテストで確かめている)。
     // 弧の形が違う線同士が同じ直線に重なるようになったら、ここは描かれた形同士で比べること
-    const anchor = pointOf(nearest.get(primaryWire.wireId), primaryWire.horizontal);
-    const wireIds = [];
+    const anchor = pointOf(nearest.get(primaryWire.wireId)!, primaryWire.horizontal)!;
+    const wireIds: string[] = [];
     nearest.forEach((points, wireId) => {
-      const point = pointOf(points, primaryWire.horizontal);
+      const point = pointOf(points, primaryWire!.horizontal);
       const overlapped = point !== null
         && Math.abs(point.px - anchor.px) < 0.01
         && Math.abs(point.py - anchor.py) < 0.01;

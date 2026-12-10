@@ -1,5 +1,4 @@
-// @ts-nocheck
-import { minPaneHeight } from './view_state';
+import { minPaneHeight, ViewState } from './view_state';
 
 /**
  * スプリッターのドラッグでテーブルペインの高さを変更できるようにする
@@ -11,7 +10,12 @@ import { minPaneHeight } from './view_state';
  * @param view - 表示状態(テーブルペインの高さの持ち主)
  * @param onResize - ドラッグで高さを変えた直後に呼ぶ関数
  */
-export function setupSplitter(splitter, tablePane, view, { onResize }) {
+export function setupSplitter(
+  splitter: HTMLElement | null,
+  tablePane: HTMLElement | null,
+  view: ViewState,
+  { onResize }: { onResize: () => void }
+): void {
   if (splitter && tablePane) {
     let isResizing = false;
     let startY = 0;

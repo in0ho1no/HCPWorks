@@ -1,5 +1,47 @@
-// @ts-nocheck
 import { WebviewDefine } from './webview_define';
+import { PreviewElements, VsCodeApi } from './webview_types';
+
+/** スクロール位置。保存済みの値から読むときは、項目が欠けていることがある */
+interface ScrollPosition {
+  left?: number;
+  top?: number;
+}
+
+/**
+ * 保存済みの表示状態(モジュール1件分)
+ *
+ * 壊れた値や、項目が増える前に保存された値を読むことがあるため、
+ * どの項目も欠けていることがあるものとして扱う。
+ */
+interface SavedEntry {
+  key?: string;
+
+  /** 倍率。数値とは限らないので、使う前に clampNumber を通す */
+  scale?: unknown;
+
+  /**
+   * テーブルペインの高さ
+   *
+   * 保存されていない場合(undefined)と、高さを変えないまま保存された場合(null)の両方がある。
+   */
+  tablePaneHeight?: number | null;
+
+  scroll?: { svgPane?: ScrollPosition; tablePane?: ScrollPosition };
+}
+
+/** 表示状態の持ち主が、ほかの部品へ渡す操作 */
+export interface ViewState {
+  getScale(): number;
+  setScale(value: number): void;
+  getTablePaneHeight(): number | null;
+  setTablePaneHeight(value: number): void;
+
+  /** 表示状態を保存する(続けて起きる操作のために間引く) */
+  save(): void;
+
+  /** 表示状態を、間引かずにその場で保存する */
+  saveNow(): void;
+}
 
 // 最小・最大ズームレベル
 export const minScale = 0.1;
@@ -13,13 +55,13 @@ const maxPaneHeightRatio = 0.85;
 const maxStateEntries = WebviewDefine.MAX_STATE_ENTRIES;
 const saveDebounceMs = WebviewDefine.SAVE_DEBOUNCE_MS;
 
-export const restoreScrollPosition = (element, position) => {
+export const restoreScrollPosition = (element: HTMLElement | null, position: ScrollPosition | undefined): void => {
   if (!element || !position) { return; }
   element.scrollLeft = position.left || 0;
   element.scrollTop = position.top || 0;
 };
 
-const getScrollPosition = (element) => ({
+const getScrollPosition = (element: HTMLElement | null) => ({
   left: element ? element.scrollLeft : 0,
   top: element ? element.scrollTop : 0,
 });
@@ -32,7 +74,7 @@ const getScrollPosition = (element) => ({
  *
  * @returns 範囲へ収めた数値。数値として解釈できなければ null
  */
-const clampNumber = (value, min, max) => {
+const clampNumber = (value: unknown, min: number, max: number): number | null => {
   const number = Number(value);
   if (!Number.isFinite(number)) { return null; }
   return Math.min(max, Math.max(min, number));
@@ -48,18 +90,18 @@ const clampNumber = (value, min, max) => {
  * @param elements - プレビューの要素(container・svgPane・tablePane)
  * @param stateKey - 表示状態の保存キー
  */
-export function createViewState(vscode, elements, stateKey) {
+export function createViewState(vscode: VsCodeApi, elements: PreviewElements, stateKey: string): ViewState {
   const { container, svgPane, tablePane } = elements;
 
   // 初期ズームレベル
   let scale = 1;
 
   // ドラッグで指定されたテーブルペインの高さ(未指定ならCSSの既定に任せる)
-  let tablePaneHeight = null;
+  let tablePaneHeight: number | null = null;
 
   /** 保存済みの表示状態を配列として取り出す(未保存や壊れていれば空配列) */
-  const loadStateEntries = () => {
-    const stored = vscode.getState();
+  const loadStateEntries = (): SavedEntry[] => {
+    const stored = vscode.getState() as { entries?: unknown } | null | undefined;
     return stored && Array.isArray(stored.entries) ? stored.entries : [];
   };
 
@@ -67,9 +109,9 @@ export function createViewState(vscode, elements, stateKey) {
   let saveTimer = 0;
 
   /** 表示中のモジュールの表示状態を、間引かずにその場で保存する */
-  const savePreviewStateNow = () => {
+  const savePreviewStateNow = (): void => {
     // 間引き待ちが残っていると同じ内容をもう一度書くことになるため取り消す
-    clearTimeout(saveTimer);
+    window.clearTimeout(saveTimer);
     saveTimer = 0;
 
     // 同じキーの記録を除いてから先頭へ入れ直し、上限を超えた古い分を捨てる
@@ -88,12 +130,12 @@ export function createViewState(vscode, elements, stateKey) {
 
   // スクロールとズームは1操作で何度もイベントが飛ぶため、保存を間引く
   // 単発の操作(リセット・ドラッグ完了・破棄前)は savePreviewStateNow を直接呼ぶこと
-  const savePreviewState = () => {
-    clearTimeout(saveTimer);
-    saveTimer = setTimeout(savePreviewStateNow, saveDebounceMs);
+  const savePreviewState = (): void => {
+    window.clearTimeout(saveTimer);
+    saveTimer = window.setTimeout(savePreviewStateNow, saveDebounceMs);
   };
 
-  const previousState = loadStateEntries().find((entry) => entry && entry.key === stateKey) || {};
+  const previousState: SavedEntry = loadStateEntries().find((entry) => entry && entry.key === stateKey) || {};
 
   // 倍率は保存時と同じ範囲へ収める。解釈できない値は等倍として扱う
   scale = clampNumber(previousState.scale, minScale, maxScale) ?? 1;
@@ -102,7 +144,9 @@ export function createViewState(vscode, elements, stateKey) {
   }
 
   // ペイン高さは絶対ピクセルで保存されるため、ウィンドウが当時より小さいと収まらない
-  if (tablePane && previousState.tablePaneHeight != null) {
+  // null(高さを変えていない)と undefined(保存されていない)は、どちらも「復元しない」。片方だけの判定にしないこと。
+  // null を通すと数値の 0 として扱われ、下限へ収められて、再描画しただけでテーブルペインが潰れる
+  if (tablePane && previousState.tablePaneHeight !== null && previousState.tablePaneHeight !== undefined) {
     const paneLimit = Math.max(minPaneHeight, window.innerHeight * maxPaneHeightRatio);
     tablePaneHeight = clampNumber(previousState.tablePaneHeight, minPaneHeight, paneLimit);
     if (tablePaneHeight !== null) {

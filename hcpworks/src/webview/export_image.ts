@@ -1,5 +1,16 @@
-// @ts-nocheck
 import { WebviewDefine } from './webview_define';
+import { VsCodeApi } from './webview_types';
+
+/** 拡張機能から届く、画像保存の要求 */
+export interface ExportImageRequest {
+  command: 'exportImage';
+
+  /** 応答を要求と対応付けるための識別子。応答へそのまま載せて返す */
+  requestId: string;
+
+  /** 画像の形式(png・jpeg・webp)。知らない形式はPNGとして扱う */
+  format: string;
+}
 
 /**
  * 表示中のチャートをCanvasへラスタライズする
@@ -11,9 +22,9 @@ import { WebviewDefine } from './webview_define';
  * @param onSuccess - 描画済みCanvasを受け取る関数
  * @param onError - 失敗理由(文字列)を受け取る関数
  */
-const rasterize = (onSuccess, onError) => {
+const rasterize = (onSuccess: (canvas: HTMLCanvasElement) => void, onError: (reason: string) => void): void => {
   try {
-    const svgElement = document.querySelector('#svgContainer svg');
+    const svgElement = document.querySelector<SVGSVGElement>('#svgContainer svg');
     if (!svgElement) {
       onError('SVG element not found.');
       return;
@@ -42,7 +53,8 @@ const rasterize = (onSuccess, onError) => {
         canvas.width = Math.max(1, Math.round(width * scale));
         canvas.height = Math.max(1, Math.round(height * scale));
         const ctx = canvas.getContext('2d');
-        ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+        // コンテキストを取れなければ null になる。その場合はここで例外になり、下の catch が失敗として返す
+        ctx!.drawImage(image, 0, 0, canvas.width, canvas.height);
         onSuccess(canvas);
       } catch (err) {
         onError(String(err));
@@ -65,11 +77,11 @@ const rasterize = (onSuccess, onError) => {
  * @param vscode - 拡張機能との通信用API
  * @param message - 拡張機能から届いた要求(exportImage)
  */
-export const exportImage = (vscode, message) => {
+export const exportImage = (vscode: VsCodeApi, message: ExportImageRequest): void => {
   const requestId = message.requestId;
 
   // 形式に応じたMIMEタイプを決定する(未知の形式はPNG扱い)
-  const mimeMap = { png: 'image/png', jpeg: 'image/jpeg', webp: 'image/webp' };
+  const mimeMap: Record<string, string> = { png: 'image/png', jpeg: 'image/jpeg', webp: 'image/webp' };
   const mime = mimeMap[message.format] || 'image/png';
 
   rasterize(
@@ -94,7 +106,7 @@ export const exportImage = (vscode, message) => {
  * 「ユーザー操作起点であること」を要求するため、タイトルバーのコマンドからではなく
  * Webview内のボタンから直接呼ぶ必要がある。
  */
-export const copyImageToClipboard = (showToast) => {
+export const copyImageToClipboard = (showToast: (text: string) => void): void => {
   if (!navigator.clipboard || typeof ClipboardItem === 'undefined') {
     showToast('Clipboard is not available');
     return;
