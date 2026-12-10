@@ -243,32 +243,16 @@ export class SvgContent {
   }
 
   /**
-   * HTMLコンテンツを取得する
+   * プレビューのスタイルシート(`<style>` の中身)を取得する
    *
-   * Webview のスクリプトは別のバンドル(dist/webview.js)になっている。
-   * このクラスはファイルを読まず、呼び出し側が読んだ内容を受け取って `<script>` へ埋め込む。
+   * 中身は固定で、モジュールによって変わらない。埋め込んでいる値は、ホバー強調のクラス名と、
+   * 表の装飾の背景色(図の装飾と同じ色)だけである。
+   * 行頭の字下げは、埋め込み先(getHtmlWrappedSvg の `<style>`)に合わせてある。
    *
-   * 組み立てるときの決まりが2つある。
-   * - 設定のJSON(#previewConfig)は、スクリプトより前に置く。
-   *   スクリプトはHTMLの解析と同時に動くため、後ろにあると読めない
-   * - スクリプトは、テンプレート文字列へそのまま展開する。`String.prototype.replace` の置換先として渡すと、
-   *   スクリプトの中の `$&` や `$'` が特別な意味で展開されて壊れる
-   *
-   * @param script - `<script>` の中へ埋め込む Webview のスクリプト
-   * @returns HTMLコンテンツ
+   * @returns スタイルシートの文字列
    */
-  getHtmlWrappedSvg(script: string): string {
-    const hasTables = this._tables.length > 0;
-    const hiddenStyle = 'display:none';
-
+  private getStyleSheet(): string {
     return `
-      <!DOCTYPE html>
-      <html lang="en">
-      <head>
-        <meta charset="UTF-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <title>HCP Preview</title>
-        <style>
           body {
             margin: 0;
             padding: 0;
@@ -431,7 +415,36 @@ export class SvgContent {
             background-color: ${SvgFigureDefine.DECORATION_ERROR_BG_COLOR};
             color: #1f1f1f;
           }
-        </style>
+        `;
+  }
+
+  /**
+   * HTMLコンテンツを取得する
+   *
+   * Webview のスクリプトは別のバンドル(dist/webview.js)になっている。
+   * このクラスはファイルを読まず、呼び出し側が読んだ内容を受け取って `<script>` へ埋め込む。
+   *
+   * 組み立てるときの決まりが2つある。
+   * - 設定のJSON(#previewConfig)は、スクリプトより前に置く。
+   *   スクリプトはHTMLの解析と同時に動くため、後ろにあると読めない
+   * - スクリプトは、テンプレート文字列へそのまま展開する。`String.prototype.replace` の置換先として渡すと、
+   *   スクリプトの中の `$&` や `$'` が特別な意味で展開されて壊れる
+   *
+   * @param script - `<script>` の中へ埋め込む Webview のスクリプト
+   * @returns HTMLコンテンツ
+   */
+  getHtmlWrappedSvg(script: string): string {
+    const hasTables = this._tables.length > 0;
+    const hiddenStyle = 'display:none';
+
+    return `
+      <!DOCTYPE html>
+      <html lang="en">
+      <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>HCP Preview</title>
+        <style>${this.getStyleSheet()}</style>
       </head>
       <body>
       <div class="preview-toolbar" id="previewToolbar">
