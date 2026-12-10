@@ -1,4 +1,6 @@
 import * as assert from 'assert';
+import * as fs from 'fs';
+import * as path from 'path';
 import { JSDOM, VirtualConsole, DOMWindow } from 'jsdom';
 import { SvgContent } from '../svg_content';
 import { TableData } from '../parse/file_parse';
@@ -45,6 +47,36 @@ function stateKeyOf(name = SAMPLE_MODULE, sourcePath = SAMPLE_SOURCE): string {
 /** 保存済み状態を1件だけ持つ値を組み立てる */
 function stateWith(entry: Record<string, unknown>, key = stateKeyOf()): unknown {
   return { entries: [{ key, ...entry }] };
+}
+
+/**
+ * 読み込む Webview のスクリプトを差し替える環境変数
+ *
+ * 配布物(.vsix)から取り出したバンドルでテストを通すときに、そのファイルのパスを指定する。
+ */
+const WEBVIEW_BUNDLE_ENV = 'HCPWORKS_WEBVIEW_BUNDLE';
+
+/** 読み込み済みの Webview のスクリプト(テストごとに読み直さないために覚えておく) */
+let webviewScript: string | undefined;
+
+/**
+ * Webview のスクリプトを読む
+ *
+ * スクリプトは webpack がまとめたバンドル(dist/webview.js)で、tsc の出力(out/)には含まれない。
+ * 拡張機能が Webview へ渡すものと同じファイルを読むことで、実際に動くスクリプトを検証する。
+ */
+function loadWebviewScript(): string {
+  if (webviewScript === undefined) {
+    const bundlePath = process.env[WEBVIEW_BUNDLE_ENV] || path.resolve(__dirname, '..', '..', 'dist', 'webview.js');
+    if (!fs.existsSync(bundlePath)) {
+      throw new Error(
+        `The webview bundle was not found: ${bundlePath}\n`
+        + 'Build it first with "npm run compile" (or "npx webpack --config-name webview").'
+      );
+    }
+    webviewScript = fs.readFileSync(bundlePath, 'utf8');
+  }
+  return webviewScript;
 }
 
 interface WebviewHarness {
@@ -108,7 +140,7 @@ function createWebview(
   if (options.tables) {
     content.setTables(options.tables);
   }
-  const html = content.getHtmlWrappedSvg();
+  const html = content.getHtmlWrappedSvg(loadWebviewScript());
   const stateKey = content.getStateKey();
 
   const posted: Record<string, unknown>[] = [];
@@ -327,6 +359,23 @@ function stubClipboard(harness: WebviewHarness, options: { fail?: boolean } = {}
 
   return recorded;
 }
+
+suite('SvgContent - Webview runtime - bundle', () => {
+  test('should not contain a sequence that ends the script element early', () => {
+    // バンドルは <script> の中へそのまま埋め込む。HTMLの解析はスクリプトの文法を見ないので、
+    // コメントや文字列の中であっても、終了タグの並びがあればそこでスクリプトが終わる。
+    // <!-- は、後ろに <script が続くと終わりの位置を狂わせる
+    const script = loadWebviewScript();
+
+    // HTMLのタグは大文字と小文字を区別しない
+    const found = /<\/script|<!--/i.exec(script);
+    assert.strictEqual(
+      found && script.slice(Math.max(0, found.index - 40), found.index + 40),
+      null,
+      'the bundle must not contain "</script" or "<!--"'
+    );
+  });
+});
 
 suite('SvgContent - Webview runtime - scroll state', () => {
   let harness: WebviewHarness;

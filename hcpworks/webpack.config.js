@@ -18,7 +18,8 @@ const extensionConfig = {
     path: path.resolve(__dirname, 'dist'),
     filename: 'extension.js',
     libraryTarget: 'commonjs2',
-    clean: true
+    // webview.js は下の webviewConfig が同じフォルダへ出す。本番ビルドでは clean: true だと消えてしまう
+    clean: { keep: /^webview\.js$/ }
   },
   externals: {
     vscode: 'commonjs vscode' // the vscode-module is created on-the-fly and must be excluded. Add other modules that cannot be webpack'ed, 📖 -> https://webpack.js.org/configuration/externals/
@@ -46,4 +47,43 @@ const extensionConfig = {
     level: "log", // enables logging required for problem matchers
   },
 };
-module.exports = [ extensionConfig ];
+
+// プレビューの Webview で動かすスクリプト。拡張機能が読み込み、HTML の <script> へ埋め込む
+/** @type WebpackConfig */
+const webviewConfig = {
+  name: 'webview', // テストの前にこの設定だけを組むために名前を付ける(package.json の test:unit)
+  target: 'web',
+  mode: 'none',
+
+  entry: './src/webview/main.ts',
+  output: {
+    path: path.resolve(__dirname, 'dist'),
+    filename: 'webview.js'
+  },
+  resolve: {
+    extensions: ['.ts', '.js']
+  },
+  module: {
+    rules: [
+      {
+        test: /\.ts$/,
+        exclude: /node_modules/,
+        use: [
+          {
+            loader: 'ts-loader'
+          }
+        ]
+      }
+    ]
+  },
+  // 埋め込んだ先にはソースマップを置けないので、指すコメントを付けない
+  devtool: false,
+  // テストしたものに近いものを配布するため、本番ビルドでも圧縮しない
+  optimization: {
+    minimize: false
+  },
+  // infrastructureLogging は付けないこと。F5 の前処理(.vscode/tasks.json の watch)は
+  // 「Compiler ... finished」の行でビルドの完了を判断する。こちらにも付けると、
+  // 軽いこちらが先に済んで、extension.js が出来る前に拡張機能のホストが起動する
+};
+module.exports = [ extensionConfig, webviewConfig ];
