@@ -353,6 +353,19 @@ suite('SvgContent - Webview runtime - scroll state', () => {
     });
   });
 
+  test('should save the scroll position when only the table pane is scrolled', async () => {
+    harness = createWebview({ tables: [SAMPLE_TABLE] });
+
+    const tablePane = harness.element('tablePane');
+    tablePane.scrollTop = 56;
+    tablePane.dispatchEvent(new harness.window.Event('scroll'));
+    await harness.waitForSave();
+
+    assert.strictEqual(harness.saveCount(), 1, 'scrolling the table pane alone should trigger a save');
+    const entry = harness.savedEntry() as { scroll: { tablePane: { top: number } } };
+    assert.strictEqual(entry.scroll.tablePane.top, 56);
+  });
+
   test('should restore the saved scroll position on load', async () => {
     harness = createWebview({
       tables: [SAMPLE_TABLE],
@@ -508,6 +521,19 @@ suite('SvgContent - Webview runtime - preview state', () => {
     assert.strictEqual(paneFlex(), '0 0 60px');
   });
 
+  test('should keep the default pane height after a refresh when the height was never changed', () => {
+    // 高さを変えていないときは null が保存される。これを数値として復元すると 0 になり、
+    // 下限へ収められて、再描画しただけでテーブルペインが 60px に潰れる
+    harness = createWebview({ tables: [SAMPLE_TABLE] });
+    harness.window.dispatchEvent(new harness.window.Event('beforeunload'));
+    const saved = plain<unknown>(harness.savedState());
+    harness.dispose();
+
+    harness = createWebview({ tables: [SAMPLE_TABLE], previousState: saved });
+
+    assert.strictEqual(paneFlex(), '', 'the pane height should be left to the stylesheet');
+  });
+
   test('should save the zoom and the pane height together', async () => {
     harness = createWebview({ tables: [SAMPLE_TABLE] });
     const window = harness.window;
@@ -607,6 +633,19 @@ suite('SvgContent - Webview runtime - zoom', () => {
     const svgPane = harness.element('svgPane');
 
     svgPane.dispatchEvent(new harness.window.WheelEvent('wheel', { deltaY: -1 }));
+
+    assert.strictEqual(harness.element('svgContainer').style.transform, '');
+  });
+
+  test('should not zoom the chart with ctrl + wheel over the table pane', () => {
+    harness.dispose();
+    harness = createWebview({ tables: [SAMPLE_TABLE] });
+    const cell = harness.element('tablePane').querySelector('th');
+    assert.ok(cell, 'the table should have a cell');
+
+    // 実際のホイール操作は親要素へ伝わる。bubbles を付けないと、document や親要素へ
+    // リスナーが付いていてもイベントが届かず、このテストは常に通ってしまう
+    cell.dispatchEvent(new harness.window.WheelEvent('wheel', { deltaY: -1, ctrlKey: true, bubbles: true }));
 
     assert.strictEqual(harness.element('svgContainer').style.transform, '');
   });
@@ -916,6 +955,16 @@ suite('SvgContent - Webview runtime - exportImage', () => {
     await harness.settle();
 
     assert.strictEqual(canvases[0].mime, 'image/webp');
+  });
+
+  test('should export as jpeg when the jpeg format is requested', async () => {
+    harness = createWebview();
+    const canvases = stubRasterization(harness, { width: 100, height: 100 });
+
+    harness.send({ command: 'exportImage', format: 'jpeg', requestId: 'r1' });
+    await harness.settle();
+
+    assert.strictEqual(canvases[0].mime, 'image/jpeg');
   });
 
   test('should report an error when the chart is missing', async () => {
