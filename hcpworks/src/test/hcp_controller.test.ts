@@ -128,8 +128,11 @@ function setupController(): ControllerHarness {
   // 起動時チェックから実コマンドが動いて描画回数が変わらないようにする
   stub(vscode.commands, 'executeCommand', () => Promise.resolve(undefined));
 
+  // プレビューを開くと、拡張機能のルートから Webview のスクリプト(dist/webview.js)を読む。
+  // 実在しないパスを渡すと読み込みに失敗してプレビューが開かないため、実際のルートを渡す
   const subscriptions: vscode.Disposable[] = [];
-  const context = { subscriptions, extensionUri: vscode.Uri.file('/ext') } as unknown as vscode.ExtensionContext;
+  const extensionUri = vscode.Uri.file(path.resolve(__dirname, '..', '..'));
+  const context = { subscriptions, extensionUri } as unknown as vscode.ExtensionContext;
   const controller = new HCPController(context, new ConfigManager(), new FileManager());
   controller.initialize();
 

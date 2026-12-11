@@ -39,10 +39,26 @@ HCPファイル
 
 ### Webview HTMLの生成場所
 
-WebviewのHTML（CSS・JS・レイアウト含む）はすべて `src/svg_content.ts` の `getHtmlWrappedSvg()` 内のテンプレート文字列として生成される。独立したHTMLファイルやCSSファイルは存在しない。
+Webviewへ渡すHTMLは `src/svg_content.ts` の `getHtmlWrappedSvg(script)` が組み立てる。中身は3か所に分かれている。独立したHTMLファイルやCSSファイルは存在しない。
+
+- 骨組み（レイアウト）: `getHtmlWrappedSvg()` 内のテンプレート文字列
+- CSS: 同じクラスの `getStyleSheet()` 内のテンプレート文字列
+- スクリプト: `src/webview/*.ts`（入口は `main.ts`）。webpack の Webview 用の設定が `dist/webview.js` にまとめる。
+  `PreviewManager` がこれを読んで `getHtmlWrappedSvg()` へ渡し、HTMLの `<script>` へ埋め込む（外部ファイルとしては読ませない）
+
+Webviewのスクリプトを書くときの決まりは次のとおり。経緯と理由は `docs/records.md` の「2026-12-10 プレビューのスクリプトは TypeScript の別バンドルにして HTML へ埋め込む」にある。
+
+- `main.ts` 以外のモジュールは、読み込んだだけでは何も実行しない。関数を用意するだけにし、`main.ts` が呼ぶ
+- Webviewのモジュールから `svg_content.ts` を import しない（拡張機能側のコードがWebviewのバンドルに入る）。両方で使う定数は `src/webview/webview_define.ts` に置く
+  - 例外は接続線のクラス名 `DiagramDefine.WIRE_CLASS`。`src/render/render_define.ts` に置いたまま、Webview側（`wire_geometry.ts`）が直接 import している。`render_define.ts` には import が無く、このファイル経由でほかのモジュールを取り込まない。移したり二重に定義したりしないこと
+- コメントを含め、`</script` と `<!--` を書かない（HTMLへ埋め込むと、そこでスクリプトが途切れる。テストが検査している）
+- `webpack.config.js` のWebview側の設定に `infrastructureLogging` を付けない（F5で、ビルドが済む前に拡張機能が起動する）
 
 ### テスト実行の注意
 
 - `npm run test:unit` はヘッドレス環境で実行できる（mocha + vscodeモック `src/test/__mocks__/setup.js`）。ユニットテストの実行はこれを使う
+  - mocha の前に、Webviewのバンドル（`dist/webview.js`）を作る。Webviewの実行時テスト（`svg_content_runtime.test.ts`）は、このバンドルをjsdomで動かす
+  - mocha を直接実行するときは、先に `npm run compile-tests` と `npx webpack --config-name webview` を実行する
+  - 別のバンドルでテストするときは、環境変数 `HCPWORKS_WEBVIEW_BUNDLE` にそのパスを指定する（配布物から取り出した `webview.js` の確認に使う）。配布物の確認は、必ず `dist/` を消してからパッケージを作る。手順は、上で挙げた `docs/records.md` の記録の「テストの扱い」にある
 - `npm test`（vscode-test）は VSCode の GUI（GTK3）を必要とし、ヘッドレス環境では実行できない
 - コンパイル・lint の確認は `npm run pretest`（compile-tests + compile + lint）で行う

@@ -1,4 +1,6 @@
 import * as assert from 'assert';
+import * as fs from 'fs';
+import * as path from 'path';
 import { JSDOM, VirtualConsole, DOMWindow } from 'jsdom';
 import { SvgContent } from '../svg_content';
 import { TableData } from '../parse/file_parse';
@@ -45,6 +47,36 @@ function stateKeyOf(name = SAMPLE_MODULE, sourcePath = SAMPLE_SOURCE): string {
 /** 保存済み状態を1件だけ持つ値を組み立てる */
 function stateWith(entry: Record<string, unknown>, key = stateKeyOf()): unknown {
   return { entries: [{ key, ...entry }] };
+}
+
+/**
+ * 読み込む Webview のスクリプトを差し替える環境変数
+ *
+ * 配布物(.vsix)から取り出したバンドルでテストを通すときに、そのファイルのパスを指定する。
+ */
+const WEBVIEW_BUNDLE_ENV = 'HCPWORKS_WEBVIEW_BUNDLE';
+
+/** 読み込み済みの Webview のスクリプト(テストごとに読み直さないために覚えておく) */
+let webviewScript: string | undefined;
+
+/**
+ * Webview のスクリプトを読む
+ *
+ * スクリプトは webpack がまとめたバンドル(dist/webview.js)で、tsc の出力(out/)には含まれない。
+ * 拡張機能が Webview へ渡すものと同じファイルを読むことで、実際に動くスクリプトを検証する。
+ */
+function loadWebviewScript(): string {
+  if (webviewScript === undefined) {
+    const bundlePath = process.env[WEBVIEW_BUNDLE_ENV] || path.resolve(__dirname, '..', '..', 'dist', 'webview.js');
+    if (!fs.existsSync(bundlePath)) {
+      throw new Error(
+        `The webview bundle was not found: ${bundlePath}\n`
+        + 'Build it first with "npm run compile" (or "npx webpack --config-name webview").'
+      );
+    }
+    webviewScript = fs.readFileSync(bundlePath, 'utf8');
+  }
+  return webviewScript;
 }
 
 interface WebviewHarness {
@@ -108,7 +140,7 @@ function createWebview(
   if (options.tables) {
     content.setTables(options.tables);
   }
-  const html = content.getHtmlWrappedSvg();
+  const html = content.getHtmlWrappedSvg(loadWebviewScript());
   const stateKey = content.getStateKey();
 
   const posted: Record<string, unknown>[] = [];
@@ -328,6 +360,23 @@ function stubClipboard(harness: WebviewHarness, options: { fail?: boolean } = {}
   return recorded;
 }
 
+suite('SvgContent - Webview runtime - bundle', () => {
+  test('should not contain a sequence that ends the script element early', () => {
+    // バンドルは <script> の中へそのまま埋め込む。HTMLの解析はスクリプトの文法を見ないので、
+    // コメントや文字列の中であっても、終了タグの並びがあればそこでスクリプトが終わる。
+    // <!-- は、後ろに <script が続くと終わりの位置を狂わせる
+    const script = loadWebviewScript();
+
+    // HTMLのタグは大文字と小文字を区別しない
+    const found = /<\/script|<!--/i.exec(script);
+    assert.strictEqual(
+      found && script.slice(Math.max(0, found.index - 40), found.index + 40),
+      null,
+      'the bundle must not contain "</script" or "<!--"'
+    );
+  });
+});
+
 suite('SvgContent - Webview runtime - scroll state', () => {
   let harness: WebviewHarness;
 
@@ -351,6 +400,19 @@ suite('SvgContent - Webview runtime - scroll state', () => {
         tablePane: { left: 0, top: 0 },
       },
     });
+  });
+
+  test('should save the scroll position when only the table pane is scrolled', async () => {
+    harness = createWebview({ tables: [SAMPLE_TABLE] });
+
+    const tablePane = harness.element('tablePane');
+    tablePane.scrollTop = 56;
+    tablePane.dispatchEvent(new harness.window.Event('scroll'));
+    await harness.waitForSave();
+
+    assert.strictEqual(harness.saveCount(), 1, 'scrolling the table pane alone should trigger a save');
+    const entry = harness.savedEntry() as { scroll: { tablePane: { top: number } } };
+    assert.strictEqual(entry.scroll.tablePane.top, 56);
   });
 
   test('should restore the saved scroll position on load', async () => {
@@ -508,6 +570,19 @@ suite('SvgContent - Webview runtime - preview state', () => {
     assert.strictEqual(paneFlex(), '0 0 60px');
   });
 
+  test('should keep the default pane height after a refresh when the height was never changed', () => {
+    // 高さを変えていないときは null が保存される。これを数値として復元すると 0 になり、
+    // 下限へ収められて、再描画しただけでテーブルペインが 60px に潰れる
+    harness = createWebview({ tables: [SAMPLE_TABLE] });
+    harness.window.dispatchEvent(new harness.window.Event('beforeunload'));
+    const saved = plain<unknown>(harness.savedState());
+    harness.dispose();
+
+    harness = createWebview({ tables: [SAMPLE_TABLE], previousState: saved });
+
+    assert.strictEqual(paneFlex(), '', 'the pane height should be left to the stylesheet');
+  });
+
   test('should save the zoom and the pane height together', async () => {
     harness = createWebview({ tables: [SAMPLE_TABLE] });
     const window = harness.window;
@@ -607,6 +682,19 @@ suite('SvgContent - Webview runtime - zoom', () => {
     const svgPane = harness.element('svgPane');
 
     svgPane.dispatchEvent(new harness.window.WheelEvent('wheel', { deltaY: -1 }));
+
+    assert.strictEqual(harness.element('svgContainer').style.transform, '');
+  });
+
+  test('should not zoom the chart with ctrl + wheel over the table pane', () => {
+    harness.dispose();
+    harness = createWebview({ tables: [SAMPLE_TABLE] });
+    const cell = harness.element('tablePane').querySelector('th');
+    assert.ok(cell, 'the table should have a cell');
+
+    // 実際のホイール操作は親要素へ伝わる。bubbles を付けないと、document や親要素へ
+    // リスナーが付いていてもイベントが届かず、このテストは常に通ってしまう
+    cell.dispatchEvent(new harness.window.WheelEvent('wheel', { deltaY: -1, ctrlKey: true, bubbles: true }));
 
     assert.strictEqual(harness.element('svgContainer').style.transform, '');
   });
@@ -916,6 +1004,16 @@ suite('SvgContent - Webview runtime - exportImage', () => {
     await harness.settle();
 
     assert.strictEqual(canvases[0].mime, 'image/webp');
+  });
+
+  test('should export as jpeg when the jpeg format is requested', async () => {
+    harness = createWebview();
+    const canvases = stubRasterization(harness, { width: 100, height: 100 });
+
+    harness.send({ command: 'exportImage', format: 'jpeg', requestId: 'r1' });
+    await harness.settle();
+
+    assert.strictEqual(canvases[0].mime, 'image/jpeg');
   });
 
   test('should report an error when the chart is missing', async () => {
