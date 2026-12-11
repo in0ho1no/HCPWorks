@@ -118,7 +118,6 @@ export class HCPController {
 
       vscode.commands.registerCommand('hcpworks.itemClicked', (item: ModuleTreeElement) => {
         // プレビューを表示する
-        this.selectedItem = item;
         this.updatePreviewByElement(item);
       }),
 
@@ -149,10 +148,6 @@ export class HCPController {
           vscode.window.showInformationMessage('No preview panel available to save.');
           return;
         }
-        if (!this.selectedItem) {
-          vscode.window.showInformationMessage('No Module selected to save.');
-          return;
-        }
         if (!this.currentSvgContent) {
           vscode.window.showInformationMessage('No Svg Content to save.');
           return;
@@ -179,7 +174,7 @@ export class HCPController {
 
         // 拡張子を除いた共通の保存ベースパスを作成する
         const savePathBase = buildSavePathBase(
-          this.selectedItem.filePath,
+          this.currentSvgContent.getSourcePath(),
           this.currentSvgContent.getName()
         );
 
@@ -203,7 +198,7 @@ export class HCPController {
         if (levelLimit !== this.configedLevelLimit) {
           this.configedLevelLimit = this.numberInputViewProvider.getLevelLimit();
           console.log(`Level Limit: ${this.configedLevelLimit}`);
-          this.updatePreviewByTree();
+          this.redrawSelectedPreview();
         }
       }),
     );
@@ -279,7 +274,7 @@ export class HCPController {
         }
 
         if (isUpdatePreview) {
-          this.updatePreviewByTree();
+          this.redrawSelectedPreview();
         }
       })
     );
@@ -363,10 +358,17 @@ export class HCPController {
     if (this.previewManager.getPreviewPanel() && this.selectedItem) {
       const rootElements = this.moduleTreeProvider.getRootElements();
       for (const element of rootElements) {
-        if (element.name === this.selectedItem.name) {
+        if (element.filePath === this.selectedItem.filePath && element.name === this.selectedItem.name) {
           this.updatePreviewByElement(element);
         }
       }
+    }
+  }
+
+  /** 表示設定の変更を、現在プレビューしているモジュールに反映する */
+  private redrawSelectedPreview(): void {
+    if (this.previewManager.getPreviewPanel() && this.selectedItem) {
+      this.updatePreviewByElement(this.selectedItem);
     }
   }
 
@@ -376,6 +378,7 @@ export class HCPController {
   private updatePreviewByElement(moduleTreeElement: ModuleTreeElement): void {
     // SVG コンテンツを生成
     this.currentSvgContent = this.createSvgContent(moduleTreeElement);
+    this.selectedItem = moduleTreeElement;
 
     // プレビューパネルを取得または作成し、コンテンツを設定
     this.previewManager.updatePreview(this.currentSvgContent);

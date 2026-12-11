@@ -49,11 +49,15 @@ function stubProperty(target: object, key: string, value: unknown): () => void {
 }
 
 interface ControllerHarness {
+  sourcePath: string;
+  fireSave(filePath: string): void;
+  previewHtml(): string;
+
   /** 設定変更イベントを発火する */
   fireConfigurationChange(affectedSection: string): void;
 
   /** 登録済みコマンドを実行する */
-  runCommand(command: string, ...args: unknown[]): void;
+  runCommand(command: string, ...args: unknown[]): unknown;
 
   /** 登録されたコマンド名の一覧 */
   registeredCommands(): string[];
@@ -102,6 +106,7 @@ function setupController(): ControllerHarness {
   // 登録されたコマンドと設定変更ハンドラを捕捉する
   const commandHandlers = new Map<string, (...args: unknown[]) => unknown>();
   const configHandlers: ((event: vscode.ConfigurationChangeEvent) => void)[] = [];
+  let saveHandler: (document: vscode.TextDocument) => void;
 
   const restoreStubs: (() => void)[] = [];
   const stub = (target: object, key: string, value: unknown): void => {
@@ -115,6 +120,10 @@ function setupController(): ControllerHarness {
   });
   stub(vscode.workspace, 'onDidChangeConfiguration', (listener: (event: vscode.ConfigurationChangeEvent) => void) => {
     configHandlers.push(listener);
+    return makeDisposableStub();
+  });
+  stub(vscode.workspace, 'onDidSaveTextDocument', (listener: typeof saveHandler) => {
+    saveHandler = listener;
     return makeDisposableStub();
   });
   stub(vscode.window, 'activeTextEditor', {
@@ -143,14 +152,17 @@ function setupController(): ControllerHarness {
   );
 
   return {
+    sourcePath: filePath,
+    fireSave: savedPath => saveHandler({
+      languageId: 'hcp', fileName: savedPath, uri: vscode.Uri.file(savedPath),
+    } as vscode.TextDocument),
+    previewHtml: () => panel.webview.html,
     fireConfigurationChange: (affectedSection: string) => {
       for (const handler of configHandlers) {
         handler(makeConfigurationChangeEvent(affectedSection));
       }
     },
-    runCommand: (command: string, ...args: unknown[]) => {
-      commandHandlers.get(command)?.(...args);
-    },
+    runCommand: (command: string, ...args: unknown[]) => commandHandlers.get(command)?.(...args),
     registeredCommands: () => [...commandHandlers.keys()],
     postedMessages: () => postedMessages,
     htmlUpdateCount: () => htmlUpdateCount,
@@ -196,6 +208,48 @@ suite('HCPController - Command - registration', () => {
     harness.runCommand('hcpworks.resetPreviewView');
 
     assert.deepStrictEqual(harness.postedMessages(), [{ command: 'resetView' }]);
+  });
+});
+
+suite('HCPController - Event - onDidSaveTextDocument', () => {
+  test('saving a namesake in another file keeps the preview and SVG export on the selected source', async () => {
+    const harness = setupController();
+    const restoreStubs = [stubProperty(vscode.window, 'showQuickPick',
+      (items: vscode.QuickPickItem[]) => Promise.resolve(items.find(item => item.label === 'SVG')))];
+    try {
+      const dir = path.dirname(harness.sourcePath);
+      const otherPath = path.join(dir, 'other.hcp');
+      fs.writeFileSync(otherPath, `\\module ${MODULE_NAME}\n\t\\mod OtherOnly\n`);
+      const selectedPreview = harness.previewHtml();
+      harness.fireSave(otherPath);
+
+      // savePreview は非同期の書き込みを開始して戻るので、FileManager の完了通知まで待つ。
+      const written = new Promise<void>((resolve, reject) => {
+        restoreStubs.push(stubProperty(vscode.window, 'showInformationMessage', () => resolve()));
+        restoreStubs.push(stubProperty(vscode.window, 'showErrorMessage', (message: string) => reject(new Error(message))));
+      });
+      await Promise.all([harness.runCommand('hcpworks.savePreview'), written]);
+      const svg = fs.readFileSync(path.join(dir, `sample_${MODULE_NAME}.svg`), 'utf8');
+      assert.ok(svg.includes('処理を実行する'));
+      assert.ok(!svg.includes('OtherOnly'));
+      assert.ok(selectedPreview.includes(svg));
+      assert.strictEqual(harness.previewHtml(), selectedPreview);
+
+      fs.writeFileSync(harness.sourcePath, `\\module ${MODULE_NAME}\n\t\\mod UpdatedSelected\n`);
+      harness.fireSave(harness.sourcePath);
+      assert.ok(harness.previewHtml().includes('UpdatedSelected'));
+
+      harness.fireSave(otherPath);
+      const before = harness.htmlUpdateCount();
+      harness.fireConfigurationChange('hcpworks.SvgBgColor');
+      assert.strictEqual(harness.htmlUpdateCount(), before + 1);
+      assert.ok(harness.previewHtml().includes('UpdatedSelected'));
+    } finally {
+      for (const restore of restoreStubs.reverse()) {
+        restore();
+      }
+      harness.dispose();
+    }
   });
 });
 
