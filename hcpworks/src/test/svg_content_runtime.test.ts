@@ -119,8 +119,24 @@ interface WebviewHarness {
    */
   assertNoErrors(): void;
 
-  /** 例外の有無を確認したうえで後始末する */
+  /**
+   * 後始末する
+   *
+   * その前に、スクリプトが例外を投げていないことと、
+   * SVGへ書き込んだのがクラスだけであることを確認する。
+   */
   dispose(): void;
+}
+
+/**
+ * クラスを除いたSVGの文字列を返す
+ *
+ * スクリプトがSVGへ書き込んでよいのはクラスだけなので、比べる前に除く。
+ */
+function svgMarkupWithoutClasses(svg: Element): string {
+  const clone = svg.cloneNode(true) as Element;
+  [clone, ...Array.from(clone.querySelectorAll('[class]'))].forEach((element) => element.removeAttribute('class'));
+  return clone.outerHTML;
 }
 
 /**
@@ -133,10 +149,11 @@ interface WebviewHarness {
 function createWebview(
   options: { tables?: TableData[]; previousState?: unknown; name?: string; svg?: string } = {}
 ): WebviewHarness {
+  const svgSource = options.svg ?? SAMPLE_SVG;
   const content = new SvgContent()
     .setName(options.name ?? SAMPLE_MODULE)
     .setSourcePath(SAMPLE_SOURCE)
-    .setSvgContent(options.svg ?? SAMPLE_SVG);
+    .setSvgContent(svgSource);
   if (options.tables) {
     content.setTables(options.tables);
   }
@@ -171,6 +188,33 @@ function createWebview(
   assertNoErrors();
 
   const window = dom.window;
+
+  // スクリプトがSVGへ書き込んだ内容を、クラス以外すべて記録する。
+  // エクスポートはSVGを直列化して画像化するため、属性やインラインスタイルを書き換えると
+  // その見た目が出力画像へ写り込む。操作ごとにテストを書かなくても検査できるよう、ここで見張る
+  const svgChanges: string[] = [];
+  const collectSvgChanges = (records: MutationRecord[]): void => {
+    for (const record of records) {
+      if (record.type !== 'attributes') {
+        svgChanges.push(record.type);
+      } else if (record.attributeName !== 'class') {
+        svgChanges.push(`attribute "${record.attributeName}"`);
+      }
+    }
+  };
+  const svgObserver = new window.MutationObserver(collectSvgChanges);
+  const svg = window.document.querySelector('#svgContainer svg');
+  if (svg) {
+    // 読み込み時の書き込みは、見張り始める前に済んでいる。渡したSVGと比べて確かめる
+    const given = window.document.createElement('div');
+    given.innerHTML = svgSource;
+    const givenSvg = given.querySelector('svg');
+    if (!givenSvg || svgMarkupWithoutClasses(svg) !== svgMarkupWithoutClasses(givenSvg)) {
+      svgChanges.push('changed while loading');
+    }
+    svgObserver.observe(svg, { attributes: true, childList: true, characterData: true, subtree: true });
+  }
+
   return {
     window,
     posted,
@@ -203,6 +247,8 @@ function createWebview(
       // 例外を検出した場合でも requestAnimationFrame のループは止める
       try {
         assertNoErrors();
+        collectSvgChanges(svgObserver.takeRecords());
+        assert.deepStrictEqual(svgChanges, [], 'webview script should change the svg by class only');
       } finally {
         window.close();
       }
@@ -374,6 +420,17 @@ suite('SvgContent - Webview runtime - bundle', () => {
       null,
       'the bundle must not contain "</script" or "<!--"'
     );
+  });
+});
+
+suite('SvgContent - Webview runtime - harness', () => {
+  test('should report a write to the svg other than class', () => {
+    // dispose の検査が働いていることを確かめる。SVGを見つけられなくなるなどして検査が外れても、
+    // ほかのテストは通ってしまう
+    const harness = createWebview();
+    harness.svgElement().setAttribute('data-written', '1');
+
+    assert.throws(() => harness.dispose(), /should change the svg by class only/);
   });
 });
 
