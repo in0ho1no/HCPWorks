@@ -51,8 +51,13 @@ function stubProperty(target: object, key: string, value: unknown): () => void {
 }
 
 interface ControllerHarness {
+  /** プレビュー中のモジュールの元ファイルのパス(VS Code が返す fsPath の形) */
   sourcePath: string;
+
+  /** .hcp ファイルの保存イベントを発火する */
   fireSave(filePath: string): void;
+
+  /** Webviewへ設定されている最新のHTML */
   previewHtml(): string;
 
   /**
@@ -98,7 +103,10 @@ interface ControllerHarness {
  */
 function setupController(): ControllerHarness {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hcpworks-ctrl-'));
-  const filePath = path.join(tmpDir, 'sample.hcp');
+
+  // 実VSCodeの Uri.fsPath は、Windows ではドライブ文字を小文字にして返す。
+  // 選択した要素のパスと、保存のイベントが運ぶパスを比べるので、最初から fsPath の形にそろえる
+  const filePath = vscode.Uri.file(path.join(tmpDir, 'sample.hcp')).fsPath;
   fs.writeFileSync(filePath, HCP_SOURCE, 'utf8');
 
   // Webviewへのhtml代入回数と送信メッセージを記録するパネルスタブ
@@ -267,7 +275,7 @@ suite('HCPController - Command - registration', () => {
 });
 
 suite('HCPController - Event - onDidSaveTextDocument', () => {
-  test('saving a namesake in another file keeps the preview and SVG export on the selected source', async () => {
+  test('should keep the preview and SVG export on the selected source when a namesake in another file is saved', async () => {
     const harness = setupController();
     const restoreStubs = [stubProperty(vscode.window, 'showQuickPick',
       (items: vscode.QuickPickItem[]) => Promise.resolve(items.find(item => item.label === 'SVG')))];
