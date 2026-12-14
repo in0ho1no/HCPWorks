@@ -45,12 +45,27 @@ export class ModuleTreeProvider implements vscode.TreeDataProvider<ModuleTreeEle
         ? vscode.TreeItemCollapsibleState.Collapsed
         : vscode.TreeItemCollapsibleState.None;
     const treeItem = new vscode.TreeItem(element.name, collapsibleState);
-    treeItem.command = {
-      command: 'hcpworks.itemClicked',
-      title: 'HCPWorks: Item Clicked',
-      arguments: [element]
-    };
+
+    // 案内はモジュールではないので、クリックしてもプレビューしない。
+    // コマンドを付けると、元ファイルのパスが空のまま選択中になり、空のプレビューが開く
+    if (!ModuleTreeProvider.isNotice(element)) {
+      treeItem.command = {
+        command: 'hcpworks.itemClicked',
+        title: 'HCPWorks: Item Clicked',
+        arguments: [element]
+      };
+    }
     return treeItem;
+  }
+
+  /**
+   * モジュールが無いファイルで表示する、案内の要素かどうかを判定する
+   *
+   * 案内の要素は、元ファイルのパスを持たない(createModuleElements が空文字で作る)。
+   * @private
+   */
+  private static isNotice(element: ModuleTreeElement): boolean {
+    return element.filePath === '';
   }
 
   /**

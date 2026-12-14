@@ -72,6 +72,17 @@ exports.EventEmitter = class EventEmitter {
     this._listeners = [];
   }
 };
+exports.TreeItemCollapsibleState = {
+  None: 0,
+  Collapsed: 1,
+  Expanded: 2,
+};
+exports.TreeItem = class TreeItem {
+  constructor(label, collapsibleState) {
+    this.label = label;
+    this.collapsibleState = collapsibleState;
+  }
+};
 exports.FoldingRange = class FoldingRange {
   constructor(start, end, kind) {
     this.start = start;

@@ -7,6 +7,7 @@ All notable changes to the "hcpworks" extension will be documented in this file.
 Patch
 
 - Fixed the preview and exported images showing the wrong module after saving a different file containing a module with the same name
+- Fixed clicking the "モジュールが存在しません。" notice in the module list opening an empty preview
 - The preview and the module list now follow changes written to the file outside the editor (for example, switching branches in Git), not only saves in the editor
     - Unsaved edits still do not update them
 - Hovering over a wire line in the preview now thickens that wire from end to end
