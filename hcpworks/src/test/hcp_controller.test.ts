@@ -275,44 +275,83 @@ suite('HCPController - Command - registration', () => {
 });
 
 suite('HCPController - Event - onDidSaveTextDocument', () => {
-  test('should keep the preview and SVG export on the selected source when a namesake in another file is saved', async () => {
-    const harness = setupController();
-    const restoreStubs = [stubProperty(vscode.window, 'showQuickPick',
-      (items: vscode.QuickPickItem[]) => Promise.resolve(items.find(item => item.label === 'SVG')))];
-    try {
-      const dir = path.dirname(harness.sourcePath);
-      const otherPath = path.join(dir, 'other.hcp');
-      fs.writeFileSync(otherPath, `\\module ${MODULE_NAME}\n\t\\mod OtherOnly\n`);
-      const selectedPreview = harness.previewHtml();
-      harness.fireSave(otherPath);
+  let harness: ControllerHarness;
+  let restoreStubs: (() => void)[];
 
-      // savePreview は非同期の書き込みを開始して戻るので、FileManager の完了通知まで待つ。
-      const written = new Promise<void>((resolve, reject) => {
-        restoreStubs.push(stubProperty(vscode.window, 'showInformationMessage', () => resolve()));
-        restoreStubs.push(stubProperty(vscode.window, 'showErrorMessage', (message: string) => reject(new Error(message))));
-      });
-      await Promise.all([harness.runCommand('hcpworks.savePreview'), written]);
-      const svg = fs.readFileSync(path.join(dir, `sample_${MODULE_NAME}.svg`), 'utf8');
-      assert.ok(svg.includes('処理を実行する'));
-      assert.ok(!svg.includes('OtherOnly'));
-      assert.ok(selectedPreview.includes(svg));
-      assert.strictEqual(harness.previewHtml(), selectedPreview);
+  /** 選択中のモジュールと同じ名前のモジュールを持つ、別のファイル */
+  let otherPath: string;
 
-      fs.writeFileSync(harness.sourcePath, `\\module ${MODULE_NAME}\n\t\\mod UpdatedSelected\n`);
-      harness.fireSave(harness.sourcePath);
-      assert.ok(harness.previewHtml().includes('UpdatedSelected'));
+  setup(() => {
+    harness = setupController();
+    restoreStubs = [];
+    otherPath = path.join(path.dirname(harness.sourcePath), 'other.hcp');
+    fs.writeFileSync(otherPath, `\\module ${MODULE_NAME}\n\t\\mod OtherOnly\n`);
+  });
 
-      harness.fireSave(otherPath);
-      const before = harness.htmlUpdateCount();
-      harness.fireConfigurationChange('hcpworks.SvgBgColor');
-      assert.strictEqual(harness.htmlUpdateCount(), before + 1);
-      assert.ok(harness.previewHtml().includes('UpdatedSelected'));
-    } finally {
-      for (const restore of restoreStubs.reverse()) {
-        restore();
-      }
-      harness.dispose();
+  teardown(() => {
+    for (const restore of restoreStubs.reverse()) {
+      restore();
     }
+    harness.dispose();
+  });
+
+  test('should keep the preview and SVG export on the selected source when a namesake in another file is saved', async () => {
+    const selectedPreview = harness.previewHtml();
+
+    harness.fireSave(otherPath);
+
+    assert.strictEqual(harness.previewHtml(), selectedPreview);
+
+    // 形式の一覧から SVG を選ぶ。選べないと savePreview は何も知らせずに戻るので、ここで失敗させる
+    restoreStubs.push(stubProperty(vscode.window, 'showQuickPick', (items: vscode.QuickPickItem[]) => {
+      const svgItem = items.find(item => item.label === 'SVG');
+      assert.ok(svgItem, 'the format list should offer SVG');
+      return Promise.resolve(svgItem);
+    }));
+
+    // savePreview は非同期の書き込みを開始して戻るので、FileManager の完了通知まで待つ。
+    // 保存に至らずに別のことを知らせてきたときは、その文言を理由にして失敗させる
+    const written = new Promise<void>((resolve, reject) => {
+      restoreStubs.push(stubProperty(vscode.window, 'showInformationMessage', (message: string) => {
+        if (message.startsWith('Preview saved to')) {
+          resolve();
+        } else {
+          reject(new Error(message));
+        }
+      }));
+      restoreStubs.push(stubProperty(vscode.window, 'showErrorMessage', (message: string) => reject(new Error(message))));
+    });
+    await Promise.all([harness.runCommand('hcpworks.savePreview'), written]);
+
+    const svg = fs.readFileSync(path.join(path.dirname(harness.sourcePath), `sample_${MODULE_NAME}.svg`), 'utf8');
+    assert.ok(svg.includes('処理を実行する'));
+    assert.ok(!svg.includes('OtherOnly'));
+    assert.ok(selectedPreview.includes(svg));
+  });
+
+  test('should redraw the preview when the selected source is saved', () => {
+    // 先に別のファイルを保存して、一覧が別のファイルを表示している状態から始める。
+    // 一覧が選択中のファイルを表示しているときしか描き直さない誤りを、ここで拾う
+    harness.fireSave(otherPath);
+    fs.writeFileSync(harness.sourcePath, `\\module ${MODULE_NAME}\n\t\\mod UpdatedSelected\n`);
+
+    harness.fireSave(harness.sourcePath);
+
+    assert.ok(harness.previewHtml().includes('UpdatedSelected'));
+  });
+
+  test('should redraw the selected module on a configuration change after a namesake in another file is saved', () => {
+    // 選択中のファイルを保存して、一覧から読んだ要素を選択中にする。
+    // その後に別のファイルを保存すると、一覧は別のファイルの内容になる
+    fs.writeFileSync(harness.sourcePath, `\\module ${MODULE_NAME}\n\t\\mod UpdatedSelected\n`);
+    harness.fireSave(harness.sourcePath);
+    harness.fireSave(otherPath);
+    const before = harness.htmlUpdateCount();
+
+    harness.fireConfigurationChange('hcpworks.SvgBgColor');
+
+    assert.strictEqual(harness.htmlUpdateCount(), before + 1);
+    assert.ok(harness.previewHtml().includes('UpdatedSelected'));
   });
 });
 

@@ -455,6 +455,10 @@ export class HCPController {
     // Webview パネルが存在する場合は SVG コンテンツを更新
     if (this.previewManager.getPreviewPanel() && this.selectedItem) {
       const rootElements = this.moduleTreeProvider.getRootElements();
+
+      // 同じファイルに同じ名前のモジュールが複数あると、すべて描いて最後のものが残る。
+      // 何番目かで見分ける案は採らない。理由は docs/records.md の
+      // 「2026-12-15 同じファイルの同名モジュールは、何番目かで見分けない」にある
       for (const element of rootElements) {
         if (element.filePath === this.selectedItem.filePath && element.name === this.selectedItem.name) {
           this.updatePreviewByElement(element);
