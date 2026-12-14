@@ -7,6 +7,8 @@ All notable changes to the "hcpworks" extension will be documented in this file.
 Patch
 
 - Fixed the preview and exported SVG showing the wrong module after saving a different file containing a module with the same name
+- The preview and the module list now follow changes written to the file outside the editor (for example, switching branches in Git), not only saves in the editor
+    - Unsaved edits still do not update them
 - Hovering over a wire line in the preview now thickens that wire from end to end
     - The wire nearest to the pointer is picked, so there is no need to point exactly at a 1-pixel line
     - The traced wire stays highlighted while the pointer crosses other wires; wires drawn on top of each other along the same line are highlighted together

@@ -9,13 +9,14 @@ import { PreviewManager } from './preview_manager';
 
 import { ConfigManager } from './utils/config_manager';
 import { FileManager } from './utils/file_manager';
+import { FileChangeWatcher } from './utils/file_change_watcher';
 import { buildSavePathBase } from './utils/save_path';
 
 import { ParseInfo4Render } from './parse/parse_info_4_render';
 import { ProcessLineProcessor } from './parse/line_info_list_process';
 import { DataLineProcessor } from './parse/line_info_list_data';
 import { LineInfo } from './parse/line_info';
-import { cleanTextLines, extractTables, extractModuleMeta } from './parse/file_parse';
+import { cleanTextLines, extractTables, extractModuleMeta, parseModules, Module } from './parse/file_parse';
 import { SVGRenderer } from './render/render_main';
 
 import { HCPFoldingRangeProvider } from './provider/folding_provider';
@@ -36,6 +37,11 @@ export class HCPController {
   private configManager: ConfigManager;
   private fileManager: FileManager;
 
+  /** プレビュー中のモジュールの元ファイルを見張る */
+  private previewSourceWatcher: FileChangeWatcher;
+  /** モジュール一覧に表示しているファイルを見張る */
+  private listedFileWatcher: FileChangeWatcher;
+
   private selectedItem: ModuleTreeElement | undefined;
   private currentSvgContent: SvgContent | undefined;
   private configedLevelLimit: number = 0;
@@ -53,6 +59,11 @@ export class HCPController {
     this.moduleTreeProvider = new ModuleTreeProvider();
     this.numberInputViewProvider = new NumberInputViewProvider(context.extensionUri);
     this.previewManager = new PreviewManager(context.extensionUri);
+
+    // 保存を通らないディスク上の変化(Gitの操作など)にも、プレビューと一覧を追従させる
+    this.previewSourceWatcher = new FileChangeWatcher(() => this.followPreviewSource());
+    this.listedFileWatcher = new FileChangeWatcher((filePath) => this.followListedFile(filePath));
+    context.subscriptions.push(this.previewSourceWatcher, this.listedFileWatcher);
   }
 
   /**
@@ -301,6 +312,93 @@ export class HCPController {
     const fileContent = this.fileManager.convertFileContent(filePath);
     this.moduleTreeProvider.updateRootElements(filePath, fileContent);
     this.moduleTreeProvider.refresh();
+    this.listedFileWatcher.watch(filePath);
+  }
+
+  /**
+   * 一覧に表示しているファイルがディスク上で変わったときに、一覧を作り直す
+   */
+  private followListedFile(filePath: string): void {
+    let fileContent: string;
+    try {
+      fileContent = this.fileManager.convertFileContent(filePath);
+    } catch {
+      // ファイルが消えたときなど。読めなければ、前の一覧を残す
+      return;
+    }
+
+    const before = this.moduleTreeProvider.getRootElements();
+    this.moduleTreeProvider.updateRootElements(filePath, fileContent);
+
+    // 保存した直後は、保存のイベントですでに同じ内容を一覧している。表示を作り直すのは、変わったときだけにする
+    if (!HCPController.hasSameModules(before, this.moduleTreeProvider.getRootElements())) {
+      this.moduleTreeProvider.refresh();
+    }
+  }
+
+  /**
+   * プレビュー中のモジュールの元ファイルがディスク上で変わったときに、プレビューを描き直す
+   *
+   * 一覧は書き換えない。一覧が別のファイルを表示していても、プレビュー中のファイルだけを読む。
+   */
+  private followPreviewSource(): void {
+    if (!this.previewManager.getPreviewPanel() || !this.selectedItem) {
+      return;
+    }
+
+    const latest = this.readLatestElement(this.selectedItem);
+    if (latest === undefined) {
+      // モジュールやファイルが無くなったときは、前の表示を残す
+      return;
+    }
+    if (HCPController.hasSameLines(latest.content, this.selectedItem.content)) {
+      // 保存した直後は、保存のイベントですでに描き直している。モジュールに関係の無い変更でも描き直さない
+      return;
+    }
+
+    try {
+      this.updatePreviewByElement(latest);
+    } catch {
+      // 書き換え後の内容を描けないとき(インデントの誤りなど)は、前の表示を残す。
+      // ここは監視の待ち時間の後に呼ばれるので、投げた例外を受け取る呼び出し元がいない
+    }
+  }
+
+  /**
+   * 選択中のモジュールを、元ファイルから読み直す
+   *
+   * @returns 読み直した要素。ファイルを読めないときや、同じ名前のモジュールが無いときは undefined
+   */
+  private readLatestElement(selected: ModuleTreeElement): ModuleTreeElement | undefined {
+    let modules: Module[];
+    try {
+      modules = parseModules(this.fileManager.convertFileContent(selected.filePath));
+    } catch {
+      return undefined;
+    }
+
+    // 同じ名前のモジュールが複数あるときは、最後のものを使う(保存時の updatePreviewByTree と同じ)
+    let latest: ModuleTreeElement | undefined;
+    for (const module of modules) {
+      if (module.name === selected.name) {
+        latest = new ModuleTreeElement(selected.filePath, module.name, module.content);
+      }
+    }
+    return latest;
+  }
+
+  /** 2つの一覧が、同じファイルの同じモジュールを同じ順で持つか判定する */
+  private static hasSameModules(a: ModuleTreeElement[], b: ModuleTreeElement[]): boolean {
+    return a.length === b.length && a.every((element, index) =>
+      element.filePath === b[index].filePath
+      && element.name === b[index].name
+      && HCPController.hasSameLines(element.content, b[index].content)
+    );
+  }
+
+  /** 2つの行の並びが同じか判定する */
+  private static hasSameLines(a: string[], b: string[]): boolean {
+    return a.length === b.length && a.every((line, index) => line === b[index]);
   }
 
   /**
@@ -379,6 +477,7 @@ export class HCPController {
     // SVG コンテンツを生成
     this.currentSvgContent = this.createSvgContent(moduleTreeElement);
     this.selectedItem = moduleTreeElement;
+    this.previewSourceWatcher.watch(moduleTreeElement.filePath);
 
     // プレビューパネルを取得または作成し、コンテンツを設定
     this.previewManager.updatePreview(this.currentSvgContent);

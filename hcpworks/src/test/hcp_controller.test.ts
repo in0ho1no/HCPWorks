@@ -5,8 +5,10 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { HCPController } from '../hcp_controller';
 import { ModuleTreeElement } from '../provider/tree_element';
+import { ModuleTreeProvider } from '../provider/tree_provider';
 import { ConfigManager } from '../utils/config_manager';
 import { FileManager } from '../utils/file_manager';
+import { FileChangeWatcher } from '../utils/file_change_watcher';
 
 const MODULE_NAME = 'sampleModule';
 const HCP_SOURCE = ['\\module ' + MODULE_NAME, '\t\\mod 処理を実行する', ''].join('\n');
@@ -52,6 +54,23 @@ interface ControllerHarness {
   sourcePath: string;
   fireSave(filePath: string): void;
   previewHtml(): string;
+
+  /**
+   * ファイルがディスク上で変わったことを、監視へ知らせる
+   *
+   * 見張るフォルダの照合は VS Code の役目なので、ここでは解除されていない監視のすべてへ知らせる。
+   * どのファイルの変化かを見分けるところからが、拡張機能の役目である。
+   */
+  fireFileChange(filePath: string): void;
+
+  /** 監視が変化をまとめて知らせ終わるまで待つ */
+  waitForFileChange(): Promise<void>;
+
+  /** モジュール一覧に表示されているモジュール名 */
+  listedModuleNames(): string[];
+
+  /** モジュール一覧の表示を作り直した回数 */
+  treeRefreshCount(): number;
 
   /** 設定変更イベントを発火する */
   fireConfigurationChange(affectedSection: string): void;
@@ -130,8 +149,32 @@ function setupController(): ControllerHarness {
     document: { fileName: filePath, languageId: 'hcp', uri: { fsPath: filePath } },
   });
 
-  // 実VSCode上ではビューの二重登録が例外になるため、登録もスタブに差し替える
-  stub(vscode.window, 'createTreeView', makeDisposableStub);
+  // 作られた監視を捕捉する。実際のファイル監視は動かさず、変化はテストから知らせる。
+  // ここで知らせるのは変更だけにする。作成の通知は、FileChangeWatcher のテストで確かめる
+  const watchers: { changeListeners: ((uri: vscode.Uri) => void)[]; disposed: boolean }[] = [];
+  stub(vscode.workspace, 'createFileSystemWatcher', () => {
+    const watcher = { changeListeners: [] as ((uri: vscode.Uri) => void)[], disposed: false };
+    watchers.push(watcher);
+    return {
+      onDidChange: (listener: (uri: vscode.Uri) => void): vscode.Disposable => {
+        watcher.changeListeners.push(listener);
+        return makeDisposableStub();
+      },
+      onDidCreate: makeDisposableStub,
+      onDidDelete: makeDisposableStub,
+      dispose: () => { watcher.disposed = true; },
+    };
+  });
+
+  // 実VSCode上ではビューの二重登録が例外になるため、登録もスタブに差し替える。
+  // 一覧の中身を確かめられるよう、渡されたプロバイダーを覚える
+  let treeProvider: ModuleTreeProvider | undefined;
+  let treeRefreshCount = 0;
+  stub(vscode.window, 'createTreeView', (_viewId: string, options: { treeDataProvider: ModuleTreeProvider }) => {
+    treeProvider = options.treeDataProvider;
+    treeProvider.onDidChangeTreeData(() => { treeRefreshCount++; });
+    return makeDisposableStub();
+  });
   stub(vscode.window, 'registerWebviewViewProvider', makeDisposableStub);
 
   // 起動時チェックから実コマンドが動いて描画回数が変わらないようにする
@@ -157,6 +200,18 @@ function setupController(): ControllerHarness {
       languageId: 'hcp', fileName: savedPath, uri: vscode.Uri.file(savedPath),
     } as vscode.TextDocument),
     previewHtml: () => panel.webview.html,
+    fireFileChange: (changedPath: string) => {
+      for (const watcher of watchers.filter((candidate) => !candidate.disposed)) {
+        for (const listener of watcher.changeListeners) {
+          listener(vscode.Uri.file(changedPath));
+        }
+      }
+    },
+    waitForFileChange: () => new Promise<void>((resolve) => {
+      setTimeout(resolve, FileChangeWatcher.DELAY_MS + 20);
+    }),
+    listedModuleNames: () => (treeProvider?.getRootElements() ?? []).map((element) => element.name),
+    treeRefreshCount: () => treeRefreshCount,
     fireConfigurationChange: (affectedSection: string) => {
       for (const handler of configHandlers) {
         handler(makeConfigurationChangeEvent(affectedSection));
@@ -250,6 +305,133 @@ suite('HCPController - Event - onDidSaveTextDocument', () => {
       }
       harness.dispose();
     }
+  });
+});
+
+suite('HCPController - Event - file change on disk', () => {
+  let harness: ControllerHarness;
+
+  /** プレビュー中のモジュールの本文を、ディスク上で書き換える(保存のイベントは起こさない) */
+  const rewriteSource = (body: string): void => {
+    fs.writeFileSync(harness.sourcePath, `\\module ${MODULE_NAME}\n\t\\mod ${body}\n`);
+  };
+
+  setup(() => {
+    harness = setupController();
+
+    // ハーネスは手で組んだ要素を選択している。ファイルから読んだ要素を選択した状態にそろえる
+    harness.fireSave(harness.sourcePath);
+  });
+
+  teardown(() => {
+    harness.dispose();
+  });
+
+  test('should redraw the preview when the selected source changes on disk', async () => {
+    rewriteSource('ChangedOnDisk');
+    const before = harness.htmlUpdateCount();
+
+    harness.fireFileChange(harness.sourcePath);
+    await harness.waitForFileChange();
+
+    assert.strictEqual(harness.htmlUpdateCount(), before + 1);
+    assert.ok(harness.previewHtml().includes('ChangedOnDisk'));
+  });
+
+  test('should not redraw when the selected module is unchanged on disk', async () => {
+    // 保存した直後は、保存のイベントですでに描き直している。
+    // 監視からも同じ変化が届くので、ここで描き直すと二重になる
+    rewriteSource('SavedBody');
+    harness.fireSave(harness.sourcePath);
+    const before = harness.htmlUpdateCount();
+
+    harness.fireFileChange(harness.sourcePath);
+    await harness.waitForFileChange();
+
+    assert.strictEqual(harness.htmlUpdateCount(), before);
+  });
+
+  test('should keep the preview when the selected module is gone from the changed file', async () => {
+    const shown = harness.previewHtml();
+    fs.writeFileSync(harness.sourcePath, '\\module anotherName\n\t\\mod AnotherBody\n');
+
+    harness.fireFileChange(harness.sourcePath);
+    await harness.waitForFileChange();
+
+    assert.strictEqual(harness.previewHtml(), shown);
+  });
+
+  test('should keep the preview when the changed file can no longer be read', async () => {
+    const shown = harness.previewHtml();
+    fs.rmSync(harness.sourcePath);
+
+    harness.fireFileChange(harness.sourcePath);
+    await harness.waitForFileChange();
+
+    assert.strictEqual(harness.previewHtml(), shown);
+  });
+
+  test('should keep the preview when the changed file cannot be drawn', async () => {
+    const shown = harness.previewHtml();
+
+    // 半角スペース2文字のインデントは、描くときに例外になる。
+    // 監視の待ち時間の後に投げると、受け取る相手がおらず、テストは未捕捉の例外として失敗する
+    fs.writeFileSync(harness.sourcePath, `\\module ${MODULE_NAME}\n  \\mod WrongIndent\n`);
+
+    harness.fireFileChange(harness.sourcePath);
+    await harness.waitForFileChange();
+
+    assert.strictEqual(harness.previewHtml(), shown);
+  });
+
+  test('should keep the selected module when a namesake in another file changes', async () => {
+    const shown = harness.previewHtml();
+    const otherPath = path.join(path.dirname(harness.sourcePath), 'other.hcp');
+    fs.writeFileSync(otherPath, `\\module ${MODULE_NAME}\n\t\\mod OtherOnly\n`);
+
+    harness.fireFileChange(otherPath);
+    await harness.waitForFileChange();
+
+    assert.strictEqual(harness.previewHtml(), shown);
+  });
+
+  test('should follow the newly selected file after the selection moves to another file', async () => {
+    const otherPath = path.join(path.dirname(harness.sourcePath), 'other.hcp');
+    fs.writeFileSync(otherPath, '\\module otherModule\n\t\\mod OtherBody\n');
+    harness.runCommand('hcpworks.itemClicked', new ModuleTreeElement(otherPath, 'otherModule', ['\t\\mod OtherBody', '']));
+
+    // 前に選択していたファイルの変化では、描き直さない
+    rewriteSource('ChangedOnDisk');
+    const before = harness.htmlUpdateCount();
+    harness.fireFileChange(harness.sourcePath);
+    await harness.waitForFileChange();
+    assert.strictEqual(harness.htmlUpdateCount(), before);
+
+    fs.writeFileSync(otherPath, '\\module otherModule\n\t\\mod OtherChanged\n');
+    harness.fireFileChange(otherPath);
+    await harness.waitForFileChange();
+    assert.ok(harness.previewHtml().includes('OtherChanged'));
+  });
+
+  test('should list the modules again when the listed file changes on disk', async () => {
+    fs.writeFileSync(harness.sourcePath, '\\module firstModule\n\t\\mod A\n\\module secondModule\n\t\\mod B\n');
+    const before = harness.treeRefreshCount();
+
+    harness.fireFileChange(harness.sourcePath);
+    await harness.waitForFileChange();
+
+    assert.deepStrictEqual(harness.listedModuleNames(), ['firstModule', 'secondModule']);
+    assert.strictEqual(harness.treeRefreshCount(), before + 1);
+  });
+
+  test('should not refresh the module list when the listed file keeps the same modules', async () => {
+    const before = harness.treeRefreshCount();
+
+    harness.fireFileChange(harness.sourcePath);
+    await harness.waitForFileChange();
+
+    assert.deepStrictEqual(harness.listedModuleNames(), [MODULE_NAME]);
+    assert.strictEqual(harness.treeRefreshCount(), before);
   });
 });
 

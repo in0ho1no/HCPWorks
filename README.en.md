@@ -14,7 +14,7 @@ You can list modules, preview HCP charts side by side, and export them as images
 
 - List \module entries in a .hcp file
 - Preview the selected module beside the editor
-- Refresh the preview automatically when you save the selected module’s source file
+- Refresh the preview automatically when the source file of the selected module is rewritten (on save, by Git, and so on)
 - Export charts as PNG, SVG, WebP, or JPEG
 - Copy the chart to the clipboard
 - Remember the view state (zoom, scroll position, table pane height) per module while the preview stays open
@@ -28,7 +28,7 @@ You can list modules, preview HCP charts side by side, and export them as images
 
 1. Open a .hcp file.
 1. Select the \module you want to preview from HCP Module List in the Explorer.
-1. The preview opens beside the editor and updates automatically when you save the file.
+1. The preview opens beside the editor and updates automatically when you save the file. The preview and the module list also update when the file is rewritten outside the editor, for example when you switch branches in Git. Unsaved edits do not update them.
 1. To export an image, use the save button in the preview panel.
 1. To change the rendered level, use HCP Preview Level.
 1. Zoom the preview with Ctrl + wheel. If you lose track of where you are while zoomed in, use Reset View in the toolbar at the top of the preview (or double-click the chart) to return to the original view.

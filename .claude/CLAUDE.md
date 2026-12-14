@@ -37,6 +37,13 @@ HCPファイル
   → Webview に表示
 ```
 
+### プレビューを描き直すきっかけ
+
+- 入力中の未保存の編集では、プレビューを描き直さない。エディタの中の内容は読まず、ディスク上のファイルだけを読む。`onDidChangeTextDocument` で描き直す仕組み（ライブプレビュー）は足さない
+- 描き直すのは、ディスクへの書き込み（保存、Gitの操作など）と、設定の変更。モジュール一覧も、ディスクへの書き込みで作り直す
+  - ディスク上の変化は `FileChangeWatcher`（`src/utils/file_change_watcher.ts`）が見張る
+- 経緯と理由は `docs/records.md` の「2026-12-12 プレビューとモジュール一覧は、ディスク上のファイルの変化に追従させる」にある
+
 ### Webview HTMLの生成場所
 
 Webviewへ渡すHTMLは `src/svg_content.ts` の `getHtmlWrappedSvg(script)` が組み立てる。中身は3か所に分かれている。独立したHTMLファイルやCSSファイルは存在しない。

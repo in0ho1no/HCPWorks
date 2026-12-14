@@ -37,6 +37,19 @@ exports.workspace = {
   onDidOpenTextDocument: () => ({ dispose: () => undefined }),
   onDidSaveTextDocument: () => ({ dispose: () => undefined }),
   onDidChangeConfiguration: () => ({ dispose: () => undefined }),
+  createFileSystemWatcher: () => ({
+    onDidChange: () => ({ dispose: () => undefined }),
+    onDidCreate: () => ({ dispose: () => undefined }),
+    onDidDelete: () => ({ dispose: () => undefined }),
+    dispose: () => undefined,
+  }),
+};
+exports.RelativePattern = class RelativePattern {
+  constructor(base, pattern) {
+    this.baseUri = typeof base === 'string' ? exports.Uri.file(base) : base;
+    this.base = this.baseUri.fsPath;
+    this.pattern = pattern;
+  }
 };
 exports.commands = {
   executeCommand: () => Promise.resolve(undefined),
