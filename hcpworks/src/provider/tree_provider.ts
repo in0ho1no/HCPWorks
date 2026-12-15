@@ -28,6 +28,15 @@ export class ModuleTreeProvider implements vscode.TreeDataProvider<ModuleTreeEle
   private rootElements: ModuleTreeElement[];
 
   /**
+   * 一覧に表示しているファイルのフルパス。まだ何も表示していないときは undefined
+   *
+   * 要素のパスからは求めず、ここに持つ。モジュールの無いファイルを表示しているときも、
+   * どのファイルを表示しているかが分かるようにするためである。
+   * @private
+   */
+  private listedFilePath: string | undefined;
+
+  /**
    * ModuleTreeProviderのインスタンスを作成する
    */
   constructor() {
@@ -96,7 +105,16 @@ export class ModuleTreeProvider implements vscode.TreeDataProvider<ModuleTreeEle
    * @param {Module[]} modules - そのファイルを解析して得たモジュールの配列
    */
   updateRootElements(filePath: string, modules: Module[]): void {
+    this.listedFilePath = filePath;
     this.rootElements = this.createModuleElements(filePath, modules);
+  }
+
+  /**
+   * 一覧に表示しているファイルのフルパスを返す
+   * @returns {string | undefined} フルパス。まだ何も表示していないときは undefined
+   */
+  getListedFilePath(): string | undefined {
+    return this.listedFilePath;
   }
 
   /**

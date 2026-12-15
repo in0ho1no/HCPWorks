@@ -57,6 +57,9 @@ interface ControllerHarness {
   /** .hcp ファイルの保存イベントを発火する */
   fireSave(filePath: string): void;
 
+  /** エディタを指定したファイルへ切り替え、モジュール一覧にそのファイルを表示させる */
+  showInEditor(filePath: string): void;
+
   /** Webviewへ設定されている最新のHTML */
   previewHtml(): string;
 
@@ -210,6 +213,14 @@ function setupController(): ControllerHarness {
     fireSave: savedPath => saveHandler({
       languageId: 'hcp', fileName: savedPath, uri: vscode.Uri.file(savedPath),
     } as vscode.TextDocument),
+    showInEditor: (editorPath: string) => {
+      // 実際の切り替えでは、onDidChangeActiveTextEditor が listingModule を実行する。
+      // ここでは executeCommand を差し替えているので、開いているエディタを置き直して、コマンドを直接呼ぶ
+      stub(vscode.window, 'activeTextEditor', {
+        document: { fileName: editorPath, languageId: 'hcp', uri: { fsPath: editorPath } },
+      });
+      commandHandlers.get('hcpworks.listingModule')?.();
+    },
     previewHtml: () => panel.webview.html,
     fireFileChange: (changedPath: string) => {
       for (const watcher of watchers.filter((candidate) => !candidate.disposed)) {
@@ -297,7 +308,7 @@ suite('HCPController - Command - refreshPreview', () => {
     // 一覧が別のファイルを表示している状態にする。そのファイルに、選択中のモジュールと同じ名前のモジュールは無い
     const otherPath = path.join(path.dirname(harness.sourcePath), 'other.hcp');
     fs.writeFileSync(otherPath, '\\module otherModule\n\t\\mod OtherBody\n');
-    harness.fireSave(otherPath);
+    harness.showInEditor(otherPath);
     fs.writeFileSync(harness.sourcePath, `\\module ${MODULE_NAME}\n\t\\mod RefreshedBody\n`);
 
     harness.runCommand('hcpworks.refreshPreview');
@@ -425,9 +436,9 @@ suite('HCPController - Event - onDidSaveTextDocument', () => {
   });
 
   test('should redraw the preview when the selected source is saved', () => {
-    // 先に別のファイルを保存して、一覧が別のファイルを表示している状態から始める。
+    // エディタを別のファイルへ切り替えて、一覧が別のファイルを表示している状態から始める。
     // 一覧が選択中のファイルを表示しているときしか描き直さない誤りを、ここで拾う
-    harness.fireSave(otherPath);
+    harness.showInEditor(otherPath);
     fs.writeFileSync(harness.sourcePath, `\\module ${MODULE_NAME}\n\t\\mod UpdatedSelected\n`);
 
     harness.fireSave(harness.sourcePath);
@@ -435,12 +446,45 @@ suite('HCPController - Event - onDidSaveTextDocument', () => {
     assert.ok(harness.previewHtml().includes('UpdatedSelected'));
   });
 
-  test('should redraw the selected module on a configuration change after a namesake in another file is saved', () => {
+  test('should not switch the module list when a file other than the listed one is saved', () => {
+    // 一覧は、開いているエディタのファイルを表示する。すべて保存したときや、別のエディタへ移った後に
+    // 前のファイルの自動保存が走ったときは、開いていないファイルの保存が届く
+    const unlistedPath = path.join(path.dirname(harness.sourcePath), 'unlisted.hcp');
+    fs.writeFileSync(unlistedPath, '\\module unlistedModule\n\t\\mod UnlistedBody\n');
+    const before = harness.treeRefreshCount();
+
+    harness.fireSave(unlistedPath);
+
+    assert.deepStrictEqual(harness.listedModuleNames(), [MODULE_NAME]);
+    assert.strictEqual(harness.treeRefreshCount(), before);
+  });
+
+  test('should list the modules again when the listed file is saved', () => {
+    fs.writeFileSync(harness.sourcePath, `\\module ${MODULE_NAME}\n\t\\mod UpdatedSelected\n\\module addedModule\n\t\\mod AddedBody\n`);
+
+    harness.fireSave(harness.sourcePath);
+
+    assert.deepStrictEqual(harness.listedModuleNames(), [MODULE_NAME, 'addedModule']);
+  });
+
+  test('should list the first module added to a listed file that had no modules', () => {
+    // モジュールの無いファイルを表示しているときも、一覧はどのファイルを表示しているかを覚えている
+    const emptyPath = path.join(path.dirname(harness.sourcePath), 'empty.hcp');
+    fs.writeFileSync(emptyPath, '');
+    harness.showInEditor(emptyPath);
+    fs.writeFileSync(emptyPath, '\\module firstModule\n\t\\mod FirstBody\n');
+
+    harness.fireSave(emptyPath);
+
+    assert.deepStrictEqual(harness.listedModuleNames(), ['firstModule']);
+  });
+
+  test('should redraw the selected module on a configuration change while the module list shows a namesake in another file', () => {
     // 選択中のファイルを保存して、書き換えた内容を選択中にする。
-    // その後に別のファイルを保存すると、一覧は別のファイルの内容になる
+    // その後にエディタを別のファイルへ切り替えると、一覧は別のファイルの内容になる
     fs.writeFileSync(harness.sourcePath, `\\module ${MODULE_NAME}\n\t\\mod UpdatedSelected\n`);
     harness.fireSave(harness.sourcePath);
-    harness.fireSave(otherPath);
+    harness.showInEditor(otherPath);
     const before = harness.htmlUpdateCount();
 
     harness.fireConfigurationChange('hcpworks.SvgBgColor');

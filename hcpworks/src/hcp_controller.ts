@@ -251,8 +251,8 @@ export class HCPController {
           // 読み込みと解析は1回だけ行い、結果を一覧とプレビューの両方へ渡す
           const modules = this.readModules(filePath);
 
-          // モジュールツリーを更新する
-          this.updateModuleTreeProvider(filePath, modules);
+          // モジュールツリーを更新する(保存されたのが、一覧に表示しているファイルのときだけ作り直す)
+          this.relistFrom(filePath, modules);
 
           // プレビューを更新する(保存されたのが、プレビュー中のモジュールの元ファイルのときだけ描き直す)
           this.redrawPreviewFrom(filePath, modules);
@@ -320,6 +320,24 @@ export class HCPController {
     this.moduleTreeProvider.updateRootElements(filePath, modules);
     this.moduleTreeProvider.refresh();
     this.listedFileWatcher.watch(filePath);
+  }
+
+  /**
+   * 読み込んだファイルが一覧に表示しているファイルなら、その内容で一覧を作り直す
+   *
+   * 保存で使う。ほかのファイルを渡されたときは、何もしない。
+   * 一覧に表示するファイルを切り替えるのは、エディタの切り替え(listingModule)だけである。
+   * 保存で切り替えると、開いているエディタと一覧が食い違う。すべて保存したときや、
+   * 別のエディタへ移った後に前のファイルの自動保存が走ったときが当たる。
+   *
+   * @param filePath - 読み込んだファイルのフルパス
+   * @param modules - そのファイルを読み込んだもの
+   */
+  private relistFrom(filePath: string, modules: Module[]): void {
+    if (filePath !== this.moduleTreeProvider.getListedFilePath()) {
+      return;
+    }
+    this.updateModuleTreeProvider(filePath, modules);
   }
 
   /**
