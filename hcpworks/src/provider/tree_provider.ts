@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { parseModules, Module } from '../parse/file_parse';
+import { Module } from '../parse/file_parse';
 import { ModuleTreeElement } from './tree_element';
 
 /**
@@ -89,12 +89,13 @@ export class ModuleTreeProvider implements vscode.TreeDataProvider<ModuleTreeEle
   }
 
   /**
-   * ファイルの内容からルート要素を更新する
-   * @param {string} filePath - 解析するファイルのフルパス
-   * @param {string} fileContents - 解析するファイルの内容
+   * ファイルのモジュールからルート要素を更新する
+   *
+   * ファイルの読み込みと解析は、呼び出し側が行う。ここでは解析しない。
+   * @param {string} filePath - モジュールを持つファイルのフルパス
+   * @param {Module[]} modules - そのファイルを解析して得たモジュールの配列
    */
-  updateRootElements(filePath: string, fileContents: string): void {
-    const modules = parseModules(fileContents);
+  updateRootElements(filePath: string, modules: Module[]): void {
     this.rootElements = this.createModuleElements(filePath, modules);
   }
 

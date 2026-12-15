@@ -8,7 +8,7 @@ suite('ModuleTreeProvider - Method - getTreeItem', () => {
 
   test('should open the preview of a module when it is clicked', () => {
     const provider = new ModuleTreeProvider();
-    provider.updateRootElements(filePath, '\\module sampleModule\n\t\\mod 処理を実行する\n');
+    provider.updateRootElements(filePath, [{ name: 'sampleModule', content: ['\t\\mod 処理を実行する'] }]);
     const element = provider.getRootElements()[0];
 
     const treeItem = provider.getTreeItem(element) as vscode.TreeItem;
@@ -19,7 +19,7 @@ suite('ModuleTreeProvider - Method - getTreeItem', () => {
 
   test('should not open a preview when the notice for a file without modules is clicked', () => {
     const provider = new ModuleTreeProvider();
-    provider.updateRootElements(filePath, '');
+    provider.updateRootElements(filePath, []);
     const element = provider.getRootElements()[0];
 
     const treeItem = provider.getTreeItem(element) as vscode.TreeItem;

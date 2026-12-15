@@ -415,6 +415,15 @@ suite('HCPController - Event - onDidSaveTextDocument', () => {
     assert.ok(selectedPreview.includes(svg));
   });
 
+  test('should not redraw the preview when another file is saved', () => {
+    // 描き直すと Webview の内容を丸ごと入れ替える。プレビューに関係の無い保存では、描き直さない
+    const before = harness.htmlUpdateCount();
+
+    harness.fireSave(otherPath);
+
+    assert.strictEqual(harness.htmlUpdateCount(), before);
+  });
+
   test('should redraw the preview when the selected source is saved', () => {
     // 先に別のファイルを保存して、一覧が別のファイルを表示している状態から始める。
     // 一覧が選択中のファイルを表示しているときしか描き直さない誤りを、ここで拾う
@@ -427,7 +436,7 @@ suite('HCPController - Event - onDidSaveTextDocument', () => {
   });
 
   test('should redraw the selected module on a configuration change after a namesake in another file is saved', () => {
-    // 選択中のファイルを保存して、一覧から読んだ要素を選択中にする。
+    // 選択中のファイルを保存して、書き換えた内容を選択中にする。
     // その後に別のファイルを保存すると、一覧は別のファイルの内容になる
     fs.writeFileSync(harness.sourcePath, `\\module ${MODULE_NAME}\n\t\\mod UpdatedSelected\n`);
     harness.fireSave(harness.sourcePath);
