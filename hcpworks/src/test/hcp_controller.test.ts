@@ -519,6 +519,9 @@ suite('HCPController - Event - onDidSaveTextDocument', () => {
   test('should keep the preview and SVG export on the selected source when a namesake in another file is saved', async () => {
     const selectedPreview = harness.previewHtml();
 
+    // 同じ名前のモジュールを持つ別のファイルを、エディタで開いて保存する。
+    // 一覧にも表示していないファイルの保存は、読む前に除かれるので、確かめにならない
+    harness.showInEditor(otherPath);
     harness.fireSave(otherPath);
 
     assert.strictEqual(harness.previewHtml(), selectedPreview);
@@ -551,7 +554,9 @@ suite('HCPController - Event - onDidSaveTextDocument', () => {
   });
 
   test('should not redraw the preview when another file is saved', () => {
-    // 描き直すと Webview の内容を丸ごと入れ替える。プレビューに関係の無い保存では、描き直さない
+    // 描き直すと Webview の内容を丸ごと入れ替える。プレビューに関係の無い保存では、描き直さない。
+    // 一覧に表示しているファイルの保存で確かめる(一覧にも表示していないファイルは、読む前に除かれる)
+    harness.showInEditor(otherPath);
     const before = harness.htmlUpdateCount();
 
     harness.fireSave(otherPath);
@@ -572,15 +577,38 @@ suite('HCPController - Event - onDidSaveTextDocument', () => {
 
   test('should not switch the module list when a file other than the listed one is saved', () => {
     // 一覧は、開いているエディタのファイルを表示する。すべて保存したときや、別のエディタへ移った後に
-    // 前のファイルの自動保存が走ったときは、開いていないファイルの保存が届く
-    const unlistedPath = path.join(path.dirname(harness.sourcePath), 'unlisted.hcp');
-    fs.writeFileSync(unlistedPath, '\\module unlistedModule\n\t\\mod UnlistedBody\n');
+    // 前のファイルの自動保存が走ったときは、開いていないファイルの保存が届く。
+    // プレビュー中のファイルの保存で確かめる(プレビューにも関係の無いファイルは、読む前に除かれる)
+    const listedPath = path.join(path.dirname(harness.sourcePath), 'listed.hcp');
+    fs.writeFileSync(listedPath, '\\module listedModule\n\t\\mod ListedBody\n');
+    harness.showInEditor(listedPath);
     const before = harness.treeRefreshCount();
 
-    harness.fireSave(unlistedPath);
+    harness.fireSave(harness.sourcePath);
 
-    assert.deepStrictEqual(harness.listedModuleNames(), [MODULE_NAME]);
+    assert.deepStrictEqual(harness.listedModuleNames(), ['listedModule']);
     assert.strictEqual(harness.treeRefreshCount(), before);
+  });
+
+  test('should not read a saved file that is neither listed nor previewed', () => {
+    const unrelatedPath = path.join(path.dirname(harness.sourcePath), 'unrelated.hcp');
+    fs.writeFileSync(unrelatedPath, '\\module unrelatedModule\n\t\\mod UnrelatedBody\n');
+
+    // 読み込んだファイルを記録する。例外の有無で確かめると、読んでから例外を握りつぶす実装を見逃す
+    const readPaths: string[] = [];
+    const readFile = FileManager.prototype.convertFileContent;
+    restoreStubs.push(stubProperty(
+      FileManager.prototype,
+      'convertFileContent',
+      function (this: FileManager, filePath: string): string {
+        readPaths.push(filePath);
+        return readFile.call(this, filePath);
+      }
+    ));
+
+    harness.fireSave(unrelatedPath);
+
+    assert.deepStrictEqual(readPaths, []);
   });
 
   test('should list the modules again when the listed file is saved', () => {
@@ -742,7 +770,9 @@ suite('HCPController - Event - file change on disk', () => {
     assert.strictEqual(harness.treeRefreshCount(), before + 1);
   });
 
-  test('should not refresh the module list when the listed file keeps the same modules', async () => {
+  test('should not refresh the module list when only the body of a module changes on disk', async () => {
+    // 一覧に表示するのは、モジュールの名前と順だけである。本文が変わっても、一覧の表示は変わらない
+    rewriteSource('BodyOnlyChanged');
     const before = harness.treeRefreshCount();
 
     harness.fireFileChange(harness.sourcePath);

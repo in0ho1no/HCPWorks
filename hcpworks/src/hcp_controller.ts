@@ -270,6 +270,11 @@ export class HCPController {
         if (isHcpDocument(document)) {
           const filePath = document.uri.fsPath;
 
+          // 一覧にもプレビューにも関係の無いファイルは、読まない
+          if (!this.isListedFile(filePath) && !this.isPreviewedFile(filePath)) {
+            return;
+          }
+
           // 読み込みと解析は1回だけ行い、結果を一覧とプレビューの両方へ渡す
           const modules = this.readModules(filePath);
 
@@ -382,10 +387,24 @@ export class HCPController {
    * @param modules - そのファイルを読み込んだもの
    */
   private relistFrom(filePath: string, modules: Module[]): void {
-    if (filePath !== this.moduleTreeProvider.getListedFilePath()) {
+    if (!this.isListedFile(filePath)) {
       return;
     }
     this.showModuleList(filePath, modules);
+  }
+
+  /** 指定したファイルを、モジュール一覧に表示しているかを判定する */
+  private isListedFile(filePath: string): boolean {
+    return filePath === this.moduleTreeProvider.getListedFilePath();
+  }
+
+  /**
+   * 指定したファイルが、プレビュー中のモジュールの元ファイルかを判定する
+   *
+   * プレビューを閉じているときは、どのファイルでも false を返す。
+   */
+  private isPreviewedFile(filePath: string): boolean {
+    return this.previewManager.getPreviewPanel() !== undefined && filePath === this.previewTarget?.filePath;
   }
 
   /**
@@ -476,11 +495,12 @@ export class HCPController {
    * @param modules - そのファイルを読み込んだもの
    */
   private redrawPreviewFrom(filePath: string, modules: Module[]): void {
-    if (!this.previewManager.getPreviewPanel() || !this.previewTarget || filePath !== this.previewTarget.filePath) {
+    const current = this.previewTarget;
+    if (current === undefined || !this.isPreviewedFile(filePath)) {
       return;
     }
 
-    const latest = HCPController.findLatestTarget(modules, this.previewTarget);
+    const latest = HCPController.findLatestTarget(modules, current);
     if (latest === undefined) {
       return;
     }
