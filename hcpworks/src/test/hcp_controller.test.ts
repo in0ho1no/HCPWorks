@@ -77,6 +77,9 @@ interface ControllerHarness {
   /** モジュール一覧に表示されているモジュール名 */
   listedModuleNames(): string[];
 
+  /** モジュール一覧のビューに出ている案内。出ていなければ undefined */
+  listNotice(): string | undefined;
+
   /** モジュール一覧の項目をクリックする(一覧が持っている要素を、そのまま渡す) */
   clickListedModule(name: string): void;
 
@@ -194,10 +197,11 @@ function setupController(): ControllerHarness {
   // 一覧の中身を確かめられるよう、渡されたプロバイダーを覚える
   let treeProvider: ModuleTreeProvider | undefined;
   let treeRefreshCount = 0;
+  const treeView: { message?: string; dispose: () => void } = { dispose: () => undefined };
   stub(vscode.window, 'createTreeView', (_viewId: string, options: { treeDataProvider: ModuleTreeProvider }) => {
     treeProvider = options.treeDataProvider;
     treeProvider.onDidChangeTreeData(() => { treeRefreshCount++; });
-    return makeDisposableStub();
+    return treeView;
   });
   stub(vscode.window, 'registerWebviewViewProvider', makeDisposableStub);
 
@@ -243,6 +247,7 @@ function setupController(): ControllerHarness {
       setTimeout(resolve, FileChangeWatcher.DELAY_MS + 20);
     }),
     listedModuleNames: () => (treeProvider?.getRootElements() ?? []).map((element) => element.name),
+    listNotice: () => treeView.message,
     clickListedModule: (name: string) => {
       const listed = (treeProvider?.getRootElements() ?? []).find((element) => element.name === name);
       assert.ok(listed, `${name} should be listed`);
@@ -301,6 +306,71 @@ suite('HCPController - Command - registration', () => {
     harness.runCommand('hcpworks.resetPreviewView');
 
     assert.deepStrictEqual(harness.postedMessages(), [{ command: 'resetView' }]);
+  });
+});
+
+suite('HCPController - Command - listingModule', () => {
+  let harness: ControllerHarness;
+
+  /** 一覧に表示させる、プレビュー中のファイルとは別のファイル */
+  let otherPath: string;
+
+  setup(() => {
+    harness = setupController();
+    otherPath = path.join(path.dirname(harness.sourcePath), 'other.hcp');
+  });
+
+  teardown(() => {
+    harness.dispose();
+  });
+
+  test('should show a notice in the module list view for a file without modules', () => {
+    fs.writeFileSync(otherPath, '');
+
+    harness.showInEditor(otherPath);
+
+    assert.deepStrictEqual(harness.listedModuleNames(), []);
+    assert.strictEqual(harness.listNotice(), 'モジュールが存在しません。');
+  });
+
+  test('should clear the notice once the listed file has a module', () => {
+    fs.writeFileSync(otherPath, '');
+    harness.showInEditor(otherPath);
+    fs.writeFileSync(otherPath, '\\module firstModule\n\t\\mod FirstBody\n');
+
+    harness.fireSave(otherPath);
+
+    assert.strictEqual(harness.listNotice(), undefined);
+  });
+
+  test('should move the module list to the file in the editor even when the file cannot be read', () => {
+    // ディスクから消えたファイルのエディタへ切り替えたときが当たる。
+    // 一覧を前のファイルのまま残すと、開いているエディタと食い違う
+    harness.showInEditor(otherPath);
+
+    assert.deepStrictEqual(harness.listedModuleNames(), []);
+    assert.strictEqual(harness.listNotice(), 'ファイルを読み込めません。');
+  });
+
+  test('should list the modules when the unreadable file in the editor is saved', () => {
+    harness.showInEditor(otherPath);
+    fs.writeFileSync(otherPath, '\\module restoredModule\n\t\\mod RestoredBody\n');
+
+    harness.fireSave(otherPath);
+
+    assert.deepStrictEqual(harness.listedModuleNames(), ['restoredModule']);
+    assert.strictEqual(harness.listNotice(), undefined);
+  });
+
+  test('should update the notice when the unreadable file in the editor appears on disk without modules', async () => {
+    // 項目が無いことは前と同じで、変わるのは案内だけである
+    harness.showInEditor(otherPath);
+    fs.writeFileSync(otherPath, '');
+
+    harness.fireFileChange(otherPath);
+    await harness.waitForFileChange();
+
+    assert.strictEqual(harness.listNotice(), 'モジュールが存在しません。');
   });
 });
 

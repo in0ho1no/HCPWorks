@@ -177,7 +177,7 @@ suite('FileChangeWatcher', () => {
     watcher.watch(target);
     watcher.watch('');
 
-    // モジュールの無いファイルで表示する案内の要素は、パスが空である
+    // 空のパスをそのまま見張ると、フォルダの部分が「.」になり、作業フォルダを見張ってしまう
     assert.deepStrictEqual(requested.map((request) => request.disposed), [true]);
   });
 });

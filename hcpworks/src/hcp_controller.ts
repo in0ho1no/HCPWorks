@@ -62,6 +62,9 @@ export class HCPController {
   /** モジュール一覧に表示しているファイルを見張る */
   private listedFileWatcher: FileChangeWatcher;
 
+  /** モジュール一覧のビュー。initialize() で作る */
+  private moduleTreeView: vscode.TreeView<ModuleTreeElement> | undefined;
+
   /** プレビュー中のモジュール。まだ何もプレビューしていないときは undefined */
   private previewTarget: PreviewTarget | undefined;
   /** previewTarget を描いた結果。previewTarget と同時に入れ替える */
@@ -93,9 +96,10 @@ export class HCPController {
    */
   public initialize(): void {
     // ツリービューの初期化
-    const moduleTreeView = vscode.window.createTreeView('hcpworks-View', {
+    this.moduleTreeView = vscode.window.createTreeView('hcpworks-View', {
       treeDataProvider: this.moduleTreeProvider
     });
+    this.context.subscriptions.push(this.moduleTreeView);
 
     // コマンド登録
     this.registerCommands();
@@ -145,8 +149,7 @@ export class HCPController {
         }
 
         // モジュールツリーを更新する
-        const filePath = editor.document.uri.fsPath;
-        this.updateModuleTreeProvider(filePath, this.readModules(filePath));
+        this.listFile(editor.document.uri.fsPath);
       }),
 
       vscode.commands.registerCommand('hcpworks.itemClicked', (item: ModuleTreeElement) => {
@@ -330,22 +333,48 @@ export class HCPController {
   }
 
   /**
+   * 開いているエディタのファイルを、モジュール一覧に表示する
+   *
+   * 一覧に表示するファイルを切り替えるのは、ここだけである。
+   * 読み込めないファイル(ディスクから消えたファイルのエディタなど)でも、一覧の対象はそのファイルへ移す。
+   * 移さないと、一覧が前のファイルのまま残り、開いているエディタと食い違う。
+   * 対象が移っていれば、ファイルが戻ったときに、保存や監視で一覧が作り直される。
+   *
+   * @param filePath - 開いているエディタのファイルのフルパス
+   */
+  private listFile(filePath: string): void {
+    let modules: Module[] | undefined;
+    try {
+      modules = this.readModules(filePath);
+    } catch {
+      modules = undefined;
+    }
+    this.showModuleList(filePath, modules);
+  }
+
+  /**
    * モジュール一覧に、指定したファイルのモジュールを表示する
    *
+   * 一覧の中身、ビューに出す案内、見張るファイルは、ここだけで入れ替える。
+   * 別々に入れ替えると、モジュールを足した後に案内が残る、といった食い違いが起きる。
+   *
    * @param filePath - 一覧に表示するファイルのフルパス
-   * @param modules - そのファイルを読み込んだもの
+   * @param modules - そのファイルを読み込んだもの。読み込めなかったときは undefined
    */
-  private updateModuleTreeProvider(filePath: string, modules: Module[]): void {
+  private showModuleList(filePath: string, modules: Module[] | undefined): void {
     this.moduleTreeProvider.updateRootElements(filePath, modules);
     this.moduleTreeProvider.refresh();
+    if (this.moduleTreeView !== undefined) {
+      this.moduleTreeView.message = this.moduleTreeProvider.getNotice();
+    }
     this.listedFileWatcher.watch(filePath);
   }
 
   /**
    * 読み込んだファイルが一覧に表示しているファイルなら、その内容で一覧を作り直す
    *
-   * 保存で使う。ほかのファイルを渡されたときは、何もしない。
-   * 一覧に表示するファイルを切り替えるのは、エディタの切り替え(listingModule)だけである。
+   * 保存と、無くなったモジュールのクリックで使う。ほかのファイルを渡されたときは、何もしない。
+   * 一覧に表示するファイルを切り替えるのは、エディタの切り替え(listFile)だけである。
    * 保存で切り替えると、開いているエディタと一覧が食い違う。すべて保存したときや、
    * 別のエディタへ移った後に前のファイルの自動保存が走ったときが当たる。
    *
@@ -356,7 +385,7 @@ export class HCPController {
     if (filePath !== this.moduleTreeProvider.getListedFilePath()) {
       return;
     }
-    this.updateModuleTreeProvider(filePath, modules);
+    this.showModuleList(filePath, modules);
   }
 
   /**
@@ -371,12 +400,9 @@ export class HCPController {
       return;
     }
 
-    const before = this.moduleTreeProvider.getRootElements();
-    this.moduleTreeProvider.updateRootElements(filePath, modules);
-
-    // 保存した直後は、保存のイベントですでに同じ内容を一覧している。表示を作り直すのは、変わったときだけにする
-    if (!HCPController.hasSameModules(before, this.moduleTreeProvider.getRootElements())) {
-      this.moduleTreeProvider.refresh();
+    // 保存した直後は、保存のイベントですでに同じ内容を一覧している。一覧を入れ替えるのは、変わったときだけにする
+    if (!this.moduleTreeProvider.isShowing(filePath, modules)) {
+      this.showModuleList(filePath, modules);
     }
   }
 
@@ -511,17 +537,6 @@ export class HCPController {
       }
     }
     return latest;
-  }
-
-  /**
-   * 2つの一覧が、同じファイルの同じモジュールを同じ順で持つか判定する
-   *
-   * 比べるのは、一覧に表示するものだけである。モジュールの本文は比べない
-   */
-  private static hasSameModules(a: ModuleTreeElement[], b: ModuleTreeElement[]): boolean {
-    return a.length === b.length && a.every((element, index) =>
-      element.filePath === b[index].filePath && element.name === b[index].name
-    );
   }
 
   /** 2つの行の並びが同じか判定する */

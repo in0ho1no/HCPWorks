@@ -8,6 +8,8 @@ Patch
 
 - Fixed the preview and exported images showing the wrong module after saving a different file containing a module with the same name
 - Fixed clicking the "モジュールが存在しません。" notice in the module list opening an empty preview
+    - The notice is now shown as a message of the module list view, not as an item in the list
+- The module list now follows the active editor even when its file cannot be read (for example, a file deleted from disk), and lists the modules again once the file is back
 - Fixed "Refresh Preview" doing nothing while the module list shows a different file from the previewed module
     - It now rereads only the previewed module from its file and leaves the module list as it is
 - Clicking a module in the module list now draws its latest content in the file, even when the list has not caught up with a change made outside the editor

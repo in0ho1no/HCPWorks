@@ -3,9 +3,9 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { ModuleTreeProvider } from '../../provider/tree_provider';
 
-suite('ModuleTreeProvider - Method - getTreeItem', () => {
-  const filePath = path.join(path.sep, 'work', 'charts', 'main.hcp');
+const filePath = path.join(path.sep, 'work', 'charts', 'main.hcp');
 
+suite('ModuleTreeProvider - Method - getTreeItem', () => {
   test('should open the preview of a module when it is clicked', () => {
     const provider = new ModuleTreeProvider();
     provider.updateRootElements(filePath, [{ name: 'sampleModule', content: ['\t\\mod 処理を実行する'] }]);
@@ -16,17 +16,35 @@ suite('ModuleTreeProvider - Method - getTreeItem', () => {
     assert.strictEqual(treeItem.command?.command, 'hcpworks.itemClicked');
     assert.strictEqual(treeItem.command?.arguments?.[0], element);
   });
+});
 
-  test('should not open a preview when the notice for a file without modules is clicked', () => {
+suite('ModuleTreeProvider - Method - updateRootElements', () => {
+  test('should give no notice for a file with modules', () => {
     const provider = new ModuleTreeProvider();
+
+    provider.updateRootElements(filePath, [{ name: 'sampleModule', content: [] }]);
+
+    assert.deepStrictEqual(provider.getRootElements().map((element) => element.name), ['sampleModule']);
+    assert.strictEqual(provider.getNotice(), undefined);
+  });
+
+  test('should list no elements and give a notice for a file without modules', () => {
+    const provider = new ModuleTreeProvider();
+
     provider.updateRootElements(filePath, []);
-    const element = provider.getRootElements()[0];
 
-    const treeItem = provider.getTreeItem(element) as vscode.TreeItem;
+    // 案内を要素として並べると、クリックできる行になる。
+    // 案内をクリックして空のプレビューが開いた不具合は、そこから出た
+    assert.deepStrictEqual(provider.getRootElements(), []);
+    assert.strictEqual(provider.getNotice(), 'モジュールが存在しません。');
+  });
 
-    // 案内にコマンドを付けると、クリックで空のプレビューが開く。
-    // 元ファイルのパスが空のまま選択中になり、画像の保存先も決まらなくなる
-    assert.strictEqual(treeItem.label, 'モジュールが存在しません。');
-    assert.strictEqual(treeItem.command, undefined);
+  test('should list no elements and give a notice for a file that could not be read', () => {
+    const provider = new ModuleTreeProvider();
+
+    provider.updateRootElements(filePath, undefined);
+
+    assert.deepStrictEqual(provider.getRootElements(), []);
+    assert.strictEqual(provider.getNotice(), 'ファイルを読み込めません。');
   });
 });
