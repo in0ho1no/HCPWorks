@@ -11,6 +11,7 @@ Patch
 - Fixed "Refresh Preview" doing nothing while the module list shows a different file from the previewed module
     - It now rereads only the previewed module from its file and leaves the module list as it is
 - Clicking a module in the module list now draws its latest content in the file, even when the list has not caught up with a change made outside the editor
+    - If the module or the file is gone, a warning is shown and the preview is left as it is
 - Saving a file no longer switches the module list to that file unless the list is already showing it (for example, Save All, or an auto-save that finishes after moving to another editor)
 - The preview and the module list now follow changes written to the file outside the editor (for example, switching branches in Git), not only saves in the editor
     - Unsaved edits still do not update them

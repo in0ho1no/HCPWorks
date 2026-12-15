@@ -80,6 +80,9 @@ interface ControllerHarness {
   /** モジュール一覧の項目をクリックする(一覧が持っている要素を、そのまま渡す) */
   clickListedModule(name: string): void;
 
+  /** 表示された警告メッセージ */
+  warnings(): string[];
+
   /** モジュール一覧の表示を作り直した回数 */
   treeRefreshCount(): number;
 
@@ -163,6 +166,13 @@ function setupController(): ControllerHarness {
     document: { fileName: filePath, languageId: 'hcp', uri: { fsPath: filePath } },
   });
 
+  // 警告の表示を記録する
+  const warnings: string[] = [];
+  stub(vscode.window, 'showWarningMessage', (message: string) => {
+    warnings.push(message);
+    return Promise.resolve(undefined);
+  });
+
   // 作られた監視を捕捉する。実際のファイル監視は動かさず、変化はテストから知らせる。
   // ここで知らせるのは変更だけにする。作成の通知は、FileChangeWatcher のテストで確かめる
   const watchers: { changeListeners: ((uri: vscode.Uri) => void)[]; disposed: boolean }[] = [];
@@ -205,7 +215,7 @@ function setupController(): ControllerHarness {
   // モジュールツリーを構築し、プレビューを1件表示させる
   commandHandlers.get('hcpworks.listingModule')?.();
   commandHandlers.get('hcpworks.itemClicked')?.(
-    new ModuleTreeElement(filePath, MODULE_NAME, ['\t\\mod 処理を実行する'])
+    new ModuleTreeElement(filePath, MODULE_NAME)
   );
 
   return {
@@ -238,6 +248,7 @@ function setupController(): ControllerHarness {
       assert.ok(listed, `${name} should be listed`);
       commandHandlers.get('hcpworks.itemClicked')?.(listed);
     },
+    warnings: () => warnings,
     treeRefreshCount: () => treeRefreshCount,
     fireConfigurationChange: (affectedSection: string) => {
       for (const handler of configHandlers) {
@@ -341,6 +352,17 @@ suite('HCPController - Command - refreshPreview', () => {
 suite('HCPController - Command - itemClicked', () => {
   let harness: ControllerHarness;
 
+  /** 2つのモジュールを一覧に載せ、1つ目をプレビューした状態にする */
+  const listTwoModules = (): void => {
+    fs.writeFileSync(harness.sourcePath, `\\module ${MODULE_NAME}\n\t\\mod FirstBody\n\\module secondModule\n\t\\mod SecondBody\n`);
+    harness.fireSave(harness.sourcePath);
+  };
+
+  /** 監視の通知が届かないまま、2つ目のモジュールがファイルから無くなった状態にする。一覧には残っている */
+  const removeSecondModuleFromSource = (): void => {
+    fs.writeFileSync(harness.sourcePath, `\\module ${MODULE_NAME}\n\t\\mod FirstBody\n`);
+  };
+
   setup(() => {
     harness = setupController();
   });
@@ -351,7 +373,7 @@ suite('HCPController - Command - itemClicked', () => {
 
   test('should draw the clicked module from its source when the module list is out of date', () => {
     // 監視の通知が届かないまま、エディタの外でファイルが書き換わった状態にする。
-    // 一覧の要素は、書き換える前の本文を持っている
+    // 一覧は、書き換える前のファイルから作ったままである
     fs.writeFileSync(harness.sourcePath, `\\module ${MODULE_NAME}\n\t\\mod RewrittenBody\n`);
 
     harness.clickListedModule(MODULE_NAME);
@@ -359,15 +381,47 @@ suite('HCPController - Command - itemClicked', () => {
     assert.ok(harness.previewHtml().includes('RewrittenBody'));
   });
 
-  test('should draw the listed content when the clicked module can no longer be read from its source', () => {
-    // 2つのモジュールを一覧に載せてから、ファイルを消す
-    fs.writeFileSync(harness.sourcePath, `\\module ${MODULE_NAME}\n\t\\mod FirstBody\n\\module secondModule\n\t\\mod SecondBody\n`);
-    harness.fireSave(harness.sourcePath);
+  test('should keep the preview and warn when the clicked module is gone from its source', () => {
+    listTwoModules();
+    const shown = harness.previewHtml();
+    removeSecondModuleFromSource();
+
+    harness.clickListedModule('secondModule');
+
+    assert.strictEqual(harness.previewHtml(), shown);
+    assert.deepStrictEqual(harness.warnings(), [`Module "secondModule" no longer exists in ${harness.sourcePath}`]);
+  });
+
+  test('should remove the clicked module from the module list when it is gone from its source', () => {
+    listTwoModules();
+    removeSecondModuleFromSource();
+    const before = harness.treeRefreshCount();
+
+    harness.clickListedModule('secondModule');
+
+    // 一覧の中身を入れ替えても、表示を作り直さないと、無くなった項目が一覧に残る
+    assert.deepStrictEqual(harness.listedModuleNames(), [MODULE_NAME]);
+    assert.strictEqual(harness.treeRefreshCount(), before + 1);
+  });
+
+  test('should keep the preview and warn when the source of the clicked module cannot be read', () => {
+    listTwoModules();
+    const shown = harness.previewHtml();
     fs.rmSync(harness.sourcePath);
 
     harness.clickListedModule('secondModule');
 
-    assert.ok(harness.previewHtml().includes('SecondBody'));
+    assert.strictEqual(harness.previewHtml(), shown);
+    assert.deepStrictEqual(harness.warnings(), [`Failed to read the file: ${harness.sourcePath}`]);
+  });
+
+  test('should keep the module list when the source of the clicked module cannot be read', () => {
+    listTwoModules();
+    fs.rmSync(harness.sourcePath);
+
+    harness.clickListedModule('secondModule');
+
+    assert.deepStrictEqual(harness.listedModuleNames(), [MODULE_NAME, 'secondModule']);
   });
 });
 
@@ -581,7 +635,7 @@ suite('HCPController - Event - file change on disk', () => {
   test('should follow the newly selected file after the selection moves to another file', async () => {
     const otherPath = path.join(path.dirname(harness.sourcePath), 'other.hcp');
     fs.writeFileSync(otherPath, '\\module otherModule\n\t\\mod OtherBody\n');
-    harness.runCommand('hcpworks.itemClicked', new ModuleTreeElement(otherPath, 'otherModule', ['\t\\mod OtherBody', '']));
+    harness.runCommand('hcpworks.itemClicked', new ModuleTreeElement(otherPath, 'otherModule'));
 
     // 前に選択していたファイルの変化では、描き直さない
     rewriteSource('ChangedOnDisk');
@@ -604,6 +658,17 @@ suite('HCPController - Event - file change on disk', () => {
     await harness.waitForFileChange();
 
     assert.deepStrictEqual(harness.listedModuleNames(), ['firstModule', 'secondModule']);
+    assert.strictEqual(harness.treeRefreshCount(), before + 1);
+  });
+
+  test('should refresh the module list when a module is renamed on disk', async () => {
+    // モジュールの数は変わらない。表示を作り直さないと、一覧に前の名前が残る
+    fs.writeFileSync(harness.sourcePath, '\\module renamedModule\n\t\\mod 処理を実行する\n');
+    const before = harness.treeRefreshCount();
+
+    harness.fireFileChange(harness.sourcePath);
+    await harness.waitForFileChange();
+
     assert.strictEqual(harness.treeRefreshCount(), before + 1);
   });
 

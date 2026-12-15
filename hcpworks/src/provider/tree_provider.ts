@@ -127,9 +127,9 @@ export class ModuleTreeProvider implements vscode.TreeDataProvider<ModuleTreeEle
   private createModuleElements(filePath: string, modules: Module[]): ModuleTreeElement[] {
     return modules.length > 0
       ? modules.map((module, index) =>
-        new ModuleTreeElement(filePath, module.name, module.content)
+        new ModuleTreeElement(filePath, module.name)
       )
-      : [new ModuleTreeElement("", "モジュールが存在しません。", ["",])];
+      : [new ModuleTreeElement("", "モジュールが存在しません。")];
   }
 
   getRootElements(): ModuleTreeElement[] {

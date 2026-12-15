@@ -24,6 +24,26 @@ import { HCPFoldingRangeProvider } from './provider/folding_provider';
 import { TIMEOUT } from './extension';
 import { HCP_ID, isHcpDocument } from './utils/hcp_document';
 
+/** モジュールを見分ける情報。モジュールは、ファイルと名前で見分ける */
+interface ModuleRef {
+  /** モジュールのあるファイルのフルパス */
+  readonly filePath: string;
+
+  /** モジュール名 */
+  readonly name: string;
+}
+
+/**
+ * プレビューの対象にしているモジュール
+ *
+ * モジュール一覧の要素(ModuleTreeElement)とは別に持つ。一覧の要素は、どのモジュールかを指定するだけで、
+ * 本文を持たない。本文は、プレビューするときに元ファイルから読む。
+ */
+interface PreviewTarget extends ModuleRef {
+  /** モジュールの本文。元ファイルから読んだ行 */
+  readonly content: string[];
+}
+
 /**
  * アプリケーション全体を制御するコントローラ
  */
@@ -42,7 +62,9 @@ export class HCPController {
   /** モジュール一覧に表示しているファイルを見張る */
   private listedFileWatcher: FileChangeWatcher;
 
-  private selectedItem: ModuleTreeElement | undefined;
+  /** プレビュー中のモジュール。まだ何もプレビューしていないときは undefined */
+  private previewTarget: PreviewTarget | undefined;
+  /** previewTarget を描いた結果。previewTarget と同時に入れ替える */
   private currentSvgContent: SvgContent | undefined;
   private configedLevelLimit: number = 0;
 
@@ -128,10 +150,7 @@ export class HCPController {
       }),
 
       vscode.commands.registerCommand('hcpworks.itemClicked', (item: ModuleTreeElement) => {
-        // 一覧の要素は、どのファイルのどの名前かを指定するためだけに使い、本文は元ファイルから読み直す。
-        // 要素が持つ本文は一覧を作った時点のもので、ファイルより古いことがある。
-        // 読み直せないとき(ファイルやモジュールが無くなったとき)だけ、要素が持つ本文を描く
-        this.updatePreviewByElement(this.readLatestElement(item) ?? item);
+        this.previewListedModule(item);
       }),
 
       vscode.commands.registerCommand('hcpworks.refreshPreview', () => {
@@ -367,22 +386,30 @@ export class HCPController {
    * 一覧は書き換えない。一覧が別のファイルを表示していても、プレビュー中のファイルだけを読む。
    */
   private followPreviewSource(): void {
-    if (!this.previewManager.getPreviewPanel() || !this.selectedItem) {
+    if (!this.previewManager.getPreviewPanel() || !this.previewTarget) {
       return;
     }
 
-    const latest = this.readLatestElement(this.selectedItem);
-    if (latest === undefined) {
-      // モジュールやファイルが無くなったときは、前の表示を残す
+    let modules: Module[];
+    try {
+      modules = this.readModules(this.previewTarget.filePath);
+    } catch {
+      // ファイルが消えたときなど。読めなければ、前の表示を残す
       return;
     }
-    if (HCPController.hasSameLines(latest.content, this.selectedItem.content)) {
+
+    const latest = HCPController.findLatestTarget(modules, this.previewTarget);
+    if (latest === undefined) {
+      // モジュールが無くなったときは、前の表示を残す
+      return;
+    }
+    if (HCPController.hasSameLines(latest.content, this.previewTarget.content)) {
       // 保存した直後は、保存のイベントですでに描き直している。モジュールに関係の無い変更でも描き直さない
       return;
     }
 
     try {
-      this.updatePreviewByElement(latest);
+      this.updatePreviewByTarget(latest);
     } catch {
       // 書き換え後の内容を描けないとき(インデントの誤りなど)は、前の表示を残す。
       // ここは監視の待ち時間の後に呼ばれるので、投げた例外を受け取る呼び出し元がいない
@@ -396,18 +423,18 @@ export class HCPController {
    * 違いは、内容が前と同じでも描き直すことである。
    */
   private refreshPreviewFromSource(): void {
-    if (!this.previewManager.getPreviewPanel() || !this.selectedItem) {
+    if (!this.previewManager.getPreviewPanel() || !this.previewTarget) {
       return;
     }
 
     let modules: Module[];
     try {
-      modules = this.readModules(this.selectedItem.filePath);
+      modules = this.readModules(this.previewTarget.filePath);
     } catch {
       // 元ファイルを読めないときは、前の表示を残す
       return;
     }
-    this.redrawPreviewFrom(this.selectedItem.filePath, modules);
+    this.redrawPreviewFrom(this.previewTarget.filePath, modules);
   }
 
   /**
@@ -423,63 +450,77 @@ export class HCPController {
    * @param modules - そのファイルを読み込んだもの
    */
   private redrawPreviewFrom(filePath: string, modules: Module[]): void {
-    if (!this.previewManager.getPreviewPanel() || !this.selectedItem || filePath !== this.selectedItem.filePath) {
+    if (!this.previewManager.getPreviewPanel() || !this.previewTarget || filePath !== this.previewTarget.filePath) {
       return;
     }
 
-    const latest = HCPController.findLatestElement(modules, this.selectedItem);
+    const latest = HCPController.findLatestTarget(modules, this.previewTarget);
     if (latest === undefined) {
       return;
     }
 
     // 描けない内容のときの例外は、コマンドやイベントの呼び出し元(VS Code)へそのまま渡す
-    this.updatePreviewByElement(latest);
+    this.updatePreviewByTarget(latest);
   }
 
   /**
-   * モジュールを、元ファイルから読み直す
+   * モジュール一覧でクリックされたモジュールをプレビューする
    *
-   * モジュールは、ファイルと名前で見分ける。渡した要素が持つ本文は使わない。
+   * 一覧の要素は、どのファイルのどの名前かを指定するためだけに使い、本文は元ファイルから読む。
+   * 一覧は、ファイルより古いことがある。読めないときは、プレビューを変えずに知らせる。
    *
-   * @param selected - 読み直すモジュール。選択中のものか、一覧でクリックされたもの
-   * @returns 読み直した要素。ファイルを読めないときや、同じ名前のモジュールが無いときは undefined
+   * @param item - クリックされたモジュール
    */
-  private readLatestElement(selected: ModuleTreeElement): ModuleTreeElement | undefined {
+  private previewListedModule(item: ModuleRef): void {
     let modules: Module[];
     try {
-      modules = this.readModules(selected.filePath);
+      modules = this.readModules(item.filePath);
     } catch {
-      return undefined;
+      // 一覧は前のまま残す(監視での追従と同じ)
+      vscode.window.showWarningMessage(`Failed to read the file: ${item.filePath}`);
+      return;
     }
-    return HCPController.findLatestElement(modules, selected);
+
+    const target = HCPController.findLatestTarget(modules, item);
+    if (target === undefined) {
+      // 一覧が古く、クリックされたモジュールはもうファイルに無い。
+      // 読み込んだ内容で一覧を作り直して、無くなった項目を一覧から消す
+      this.relistFrom(item.filePath, modules);
+      vscode.window.showWarningMessage(`Module "${item.name}" no longer exists in ${item.filePath}`);
+      return;
+    }
+
+    this.updatePreviewByTarget(target);
   }
 
   /**
-   * 読み込み済みのモジュールの中から、同じ名前のモジュールを選ぶ
+   * 読み込み済みのモジュールの中から、同じ名前のモジュールを選び、プレビューの対象にする
    *
-   * @param modules - selected の元ファイルを読み込んだもの
-   * @param selected - 選ぶモジュール。ファイルと名前だけを使う
-   * @returns 選んだモジュールの要素。同じ名前のモジュールが無いときは undefined
+   * @param modules - ref のファイルを読み込んだもの
+   * @param ref - 選ぶモジュール
+   * @returns プレビューの対象。同じ名前のモジュールが無いときは undefined
    */
-  private static findLatestElement(modules: Module[], selected: ModuleTreeElement): ModuleTreeElement | undefined {
+  private static findLatestTarget(modules: Module[], ref: ModuleRef): PreviewTarget | undefined {
     // 同じファイルに同じ名前のモジュールが複数あるときは、最後のものを使う。
     // 何番目かで見分ける案は採らない。理由は docs/records.md の
     // 「2026-12-15 同じファイルの同名モジュールは、何番目かで見分けない」にある
-    let latest: ModuleTreeElement | undefined;
+    let latest: PreviewTarget | undefined;
     for (const module of modules) {
-      if (module.name === selected.name) {
-        latest = new ModuleTreeElement(selected.filePath, module.name, module.content);
+      if (module.name === ref.name) {
+        latest = { filePath: ref.filePath, name: module.name, content: module.content };
       }
     }
     return latest;
   }
 
-  /** 2つの一覧が、同じファイルの同じモジュールを同じ順で持つか判定する */
+  /**
+   * 2つの一覧が、同じファイルの同じモジュールを同じ順で持つか判定する
+   *
+   * 比べるのは、一覧に表示するものだけである。モジュールの本文は比べない
+   */
   private static hasSameModules(a: ModuleTreeElement[], b: ModuleTreeElement[]): boolean {
     return a.length === b.length && a.every((element, index) =>
-      element.filePath === b[index].filePath
-      && element.name === b[index].name
-      && HCPController.hasSameLines(element.content, b[index].content)
+      element.filePath === b[index].filePath && element.name === b[index].name
     );
   }
 
@@ -491,17 +532,17 @@ export class HCPController {
   /**
    * SVGコンテンツを生成する
    */
-  private createSvgContent(selectedElement: ModuleTreeElement): SvgContent {
+  private createSvgContent(target: PreviewTarget): SvgContent {
     // モジュールのメタ情報を抽出する(\module 直下の \kind \scope)
-    const { meta, remainingLines: afterMeta } = extractModuleMeta(selectedElement.content);
+    const { meta, remainingLines: afterMeta } = extractModuleMeta(target.content);
 
     // モジュール内の表ブロックを抽出する(空行を終端に用いるためcleanTextLinesより前に行う)
     const { tables, remainingLines } = extractTables(afterMeta);
 
     // コンテンツを新規作成
     const svgContent = new SvgContent()
-      .setName(selectedElement.name)
-      .setSourcePath(selectedElement.filePath)
+      .setName(target.name)
+      .setSourcePath(target.filePath)
       .setTextContent(cleanTextLines(remainingLines))
       .setTables(tables);
 
@@ -537,19 +578,19 @@ export class HCPController {
 
   /** 表示設定の変更を、現在プレビューしているモジュールに反映する */
   private redrawSelectedPreview(): void {
-    if (this.previewManager.getPreviewPanel() && this.selectedItem) {
-      this.updatePreviewByElement(this.selectedItem);
+    if (this.previewManager.getPreviewPanel() && this.previewTarget) {
+      this.updatePreviewByTarget(this.previewTarget);
     }
   }
 
   /**
-   * モジュールツリー要素に基づいてプレビューを更新する
+   * 指定したモジュールを描いて、プレビューの対象にする
    */
-  private updatePreviewByElement(moduleTreeElement: ModuleTreeElement): void {
+  private updatePreviewByTarget(target: PreviewTarget): void {
     // SVG コンテンツを生成
-    this.currentSvgContent = this.createSvgContent(moduleTreeElement);
-    this.selectedItem = moduleTreeElement;
-    this.previewSourceWatcher.watch(moduleTreeElement.filePath);
+    this.currentSvgContent = this.createSvgContent(target);
+    this.previewTarget = target;
+    this.previewSourceWatcher.watch(target.filePath);
 
     // プレビューパネルを取得または作成し、コンテンツを設定
     this.previewManager.updatePreview(this.currentSvgContent);
