@@ -8,6 +8,9 @@ Patch
 
 - Fixed the preview and exported images showing the wrong module after saving a different file containing a module with the same name
 - Fixed clicking the "モジュールが存在しません。" notice in the module list opening an empty preview
+- Fixed "Refresh Preview" doing nothing while the module list shows a different file from the previewed module
+    - It now rereads only the previewed module from its file and leaves the module list as it is
+- Clicking a module in the module list now draws its latest content in the file, even when the list has not caught up with a change made outside the editor
 - The preview and the module list now follow changes written to the file outside the editor (for example, switching branches in Git), not only saves in the editor
     - Unsaved edits still do not update them
 - Hovering over a wire line in the preview now thickens that wire from end to end

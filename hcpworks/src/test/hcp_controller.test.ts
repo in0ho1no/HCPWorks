@@ -74,6 +74,9 @@ interface ControllerHarness {
   /** モジュール一覧に表示されているモジュール名 */
   listedModuleNames(): string[];
 
+  /** モジュール一覧の項目をクリックする(一覧が持っている要素を、そのまま渡す) */
+  clickListedModule(name: string): void;
+
   /** モジュール一覧の表示を作り直した回数 */
   treeRefreshCount(): number;
 
@@ -219,6 +222,11 @@ function setupController(): ControllerHarness {
       setTimeout(resolve, FileChangeWatcher.DELAY_MS + 20);
     }),
     listedModuleNames: () => (treeProvider?.getRootElements() ?? []).map((element) => element.name),
+    clickListedModule: (name: string) => {
+      const listed = (treeProvider?.getRootElements() ?? []).find((element) => element.name === name);
+      assert.ok(listed, `${name} should be listed`);
+      commandHandlers.get('hcpworks.itemClicked')?.(listed);
+    },
     treeRefreshCount: () => treeRefreshCount,
     fireConfigurationChange: (affectedSection: string) => {
       for (const handler of configHandlers) {
@@ -271,6 +279,84 @@ suite('HCPController - Command - registration', () => {
     harness.runCommand('hcpworks.resetPreviewView');
 
     assert.deepStrictEqual(harness.postedMessages(), [{ command: 'resetView' }]);
+  });
+});
+
+suite('HCPController - Command - refreshPreview', () => {
+  let harness: ControllerHarness;
+
+  setup(() => {
+    harness = setupController();
+  });
+
+  teardown(() => {
+    harness.dispose();
+  });
+
+  test('should redraw the preview from the selected source when the module list shows another file', () => {
+    // 一覧が別のファイルを表示している状態にする。そのファイルに、選択中のモジュールと同じ名前のモジュールは無い
+    const otherPath = path.join(path.dirname(harness.sourcePath), 'other.hcp');
+    fs.writeFileSync(otherPath, '\\module otherModule\n\t\\mod OtherBody\n');
+    harness.fireSave(otherPath);
+    fs.writeFileSync(harness.sourcePath, `\\module ${MODULE_NAME}\n\t\\mod RefreshedBody\n`);
+
+    harness.runCommand('hcpworks.refreshPreview');
+
+    assert.ok(harness.previewHtml().includes('RefreshedBody'));
+  });
+
+  test('should not list the modules again', () => {
+    // 一覧は、一覧の側の監視と Listing Modules で最新にする。プレビューの操作からは書き換えない。
+    // 一覧が選択中のファイルを表示しているときも同じである
+    fs.writeFileSync(harness.sourcePath, `\\module ${MODULE_NAME}\n\t\\mod RefreshedBody\n\\module addedModule\n\t\\mod AddedBody\n`);
+    const before = harness.treeRefreshCount();
+
+    harness.runCommand('hcpworks.refreshPreview');
+
+    assert.deepStrictEqual(harness.listedModuleNames(), [MODULE_NAME]);
+    assert.strictEqual(harness.treeRefreshCount(), before);
+  });
+
+  test('should redraw the preview once even when the selected source is unchanged', () => {
+    // 監視からの追従は、内容が同じなら描き直さない。手で起こしたときは、必ず描き直す
+    const before = harness.htmlUpdateCount();
+
+    harness.runCommand('hcpworks.refreshPreview');
+
+    assert.strictEqual(harness.htmlUpdateCount(), before + 1);
+  });
+});
+
+suite('HCPController - Command - itemClicked', () => {
+  let harness: ControllerHarness;
+
+  setup(() => {
+    harness = setupController();
+  });
+
+  teardown(() => {
+    harness.dispose();
+  });
+
+  test('should draw the clicked module from its source when the module list is out of date', () => {
+    // 監視の通知が届かないまま、エディタの外でファイルが書き換わった状態にする。
+    // 一覧の要素は、書き換える前の本文を持っている
+    fs.writeFileSync(harness.sourcePath, `\\module ${MODULE_NAME}\n\t\\mod RewrittenBody\n`);
+
+    harness.clickListedModule(MODULE_NAME);
+
+    assert.ok(harness.previewHtml().includes('RewrittenBody'));
+  });
+
+  test('should draw the listed content when the clicked module can no longer be read from its source', () => {
+    // 2つのモジュールを一覧に載せてから、ファイルを消す
+    fs.writeFileSync(harness.sourcePath, `\\module ${MODULE_NAME}\n\t\\mod FirstBody\n\\module secondModule\n\t\\mod SecondBody\n`);
+    harness.fireSave(harness.sourcePath);
+    fs.rmSync(harness.sourcePath);
+
+    harness.clickListedModule('secondModule');
+
+    assert.ok(harness.previewHtml().includes('SecondBody'));
   });
 });
 
@@ -365,9 +451,6 @@ suite('HCPController - Event - file change on disk', () => {
 
   setup(() => {
     harness = setupController();
-
-    // ハーネスは手で組んだ要素を選択している。ファイルから読んだ要素を選択した状態にそろえる
-    harness.fireSave(harness.sourcePath);
   });
 
   teardown(() => {

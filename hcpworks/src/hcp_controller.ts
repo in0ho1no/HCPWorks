@@ -128,24 +128,14 @@ export class HCPController {
       }),
 
       vscode.commands.registerCommand('hcpworks.itemClicked', (item: ModuleTreeElement) => {
-        // プレビューを表示する
-        this.updatePreviewByElement(item);
+        // 一覧の要素は、どのファイルのどの名前かを指定するためだけに使い、本文は元ファイルから読み直す。
+        // 要素が持つ本文は一覧を作った時点のもので、ファイルより古いことがある。
+        // 読み直せないとき(ファイルやモジュールが無くなったとき)だけ、要素が持つ本文を描く
+        this.updatePreviewByElement(this.readLatestElement(item) ?? item);
       }),
 
       vscode.commands.registerCommand('hcpworks.refreshPreview', () => {
-        if (this.selectedItem) {
-          const rootElements = this.moduleTreeProvider.getRootElements();
-          for (const element of rootElements) {
-            if (element.name === this.selectedItem.name) {
-              // モジュールツリーを更新する
-              const filePath = this.selectedItem.filePath;
-              this.updateModuleTreeProvider(filePath);
-
-              // SVG コンテンツを更新
-              this.updatePreviewByTree();
-            }
-          }
-        }
+        this.refreshPreviewFromSource();
       }),
 
       vscode.commands.registerCommand('hcpworks.resetPreviewView', () => {
@@ -365,8 +355,32 @@ export class HCPController {
   }
 
   /**
-   * 選択中のモジュールを、元ファイルから読み直す
+   * プレビュー中のモジュールを、元ファイルから読み直して描き直す(Refresh Preview)
    *
+   * followPreviewSource を手で起こすもので、同じく一覧は読まず、書き換えもしない。
+   * 違いは、内容が前と同じでも描き直すことである。
+   */
+  private refreshPreviewFromSource(): void {
+    if (!this.previewManager.getPreviewPanel() || !this.selectedItem) {
+      return;
+    }
+
+    const latest = this.readLatestElement(this.selectedItem);
+    if (latest === undefined) {
+      // モジュールやファイルが無くなったときは、前の表示を残す
+      return;
+    }
+
+    // 描けない内容のときの例外は、コマンドの呼び出し元(VS Code)へそのまま渡す
+    this.updatePreviewByElement(latest);
+  }
+
+  /**
+   * モジュールを、元ファイルから読み直す
+   *
+   * モジュールは、ファイルと名前で見分ける。渡した要素が持つ本文は使わない。
+   *
+   * @param selected - 読み直すモジュール。選択中のものか、一覧でクリックされたもの
    * @returns 読み直した要素。ファイルを読めないときや、同じ名前のモジュールが無いときは undefined
    */
   private readLatestElement(selected: ModuleTreeElement): ModuleTreeElement | undefined {
