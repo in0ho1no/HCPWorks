@@ -154,6 +154,29 @@ suite('FileChangeWatcher', () => {
     assert.deepStrictEqual(notified, []);
   });
 
+  test('should notify for a change reported with a different letter case in the file name', async () => {
+    watcher.watch(target);
+
+    // 大小文字を区別しないファイルシステムでは、届くパスの大小文字が、指定したものと違うことがある
+    fireChange(path.join(folder, 'MAIN.HCP'));
+    await waitForNotification();
+
+    // 知らせるパスは、届いたものではなく、見張るよう指定したものである
+    assert.deepStrictEqual(notified, [target]);
+  });
+
+  test('should drop a pending notification and the watcher when disposed', async () => {
+    watcher.watch(target);
+    fireChange(target);
+
+    watcher.dispose();
+    await waitForNotification();
+
+    // 破棄した後に知らせると、使い終わった相手を呼ぶことになる
+    assert.deepStrictEqual(notified, []);
+    assert.deepStrictEqual(requested.map((request) => request.disposed), [true]);
+  });
+
   test('should drop a pending notification and the old watcher when the target moves', async () => {
     const next = path.join(folder, 'next.hcp');
     watcher.watch(target);
