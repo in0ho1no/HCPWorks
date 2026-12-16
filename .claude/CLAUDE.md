@@ -23,9 +23,10 @@
 
 ### ドキュメントについて
 
-- 更新に伴って各README.mdおよびCHANGELOG.mdを更新する
-- READMEは4ファイルある。`/README.md`・`/README.en.md`（GitHub表示用）と`/hcpworks/README.md`・`/hcpworks/README.en.md`（拡張機能パッケージ用）。内容は同一に保つこと
-- 機能追加した場合は、`/hcpworks/CHANGELOG.md`に簡潔に追記すること。詳細はREADMEに記載しているため。
+- READMEは、READMEに書いてある動きが変わるときに更新する
+  - 4ファイルある。`/README.md`・`/README.en.md`（GitHub表示用）と`/hcpworks/README.md`・`/hcpworks/README.en.md`（拡張機能パッケージ用）。内容は同一に保つこと
+- `/hcpworks/CHANGELOG.md`は、利用者に見える変更（機能追加、不具合の修正）のときに簡潔に追記する。詳細はREADMEに記載しているため
+- 利用者に見えない変更（テスト、リファクタ、CI、開発環境など）では、どちらも更新しない
 
 ## HCPWorksのアーキテクチャメモ
 
@@ -62,6 +63,11 @@ Webviewのスクリプトを書くときの決まりは次のとおり。経緯�
 - `main.ts` 以外のモジュールは、読み込んだだけでは何も実行しない。関数を用意するだけにし、`main.ts` が呼ぶ
 - Webviewのモジュールから `svg_content.ts` を import しない（拡張機能側のコードがWebviewのバンドルに入る）。両方で使う定数は `src/webview/webview_define.ts` に置く
   - 例外は接続線のクラス名 `DiagramDefine.WIRE_CLASS`。`src/render/render_define.ts` に置いたまま、Webview側（`wire_geometry.ts`）が直接 import している。`render_define.ts` には import が無く、このファイル経由でほかのモジュールを取り込まない。移したり二重に定義したりしないこと
+
+- プレビュー専用の強調を保存画像やコピー画像に写さないため、描いたSVGの見た目をスクリプトから変えるときは、要素にクラスを付けるだけにし、見た目は `getStyleSheet()` のCSSで付ける。SVGの属性やインラインのスタイルは書き換えない
+  - 書き出しとコピーは、表示中のSVGだけを文字列にして画像にする。SVGに書き込んだ見た目は画像に写り、HTML側のCSSは写らない
+  - 接続線の強調（`WebviewDefine.WIRE_ACTIVE_CLASS`）がこの付け方をしている
+  - Webviewの実行時テストが、どのテストの後にも検査している（`createWebview()` が返す `dispose()`）。検査を受けるのは、テストが動かした操作だけなので、新しい操作を足したら、それを動かすテストを書く
 
 ### テスト実行の注意
 
