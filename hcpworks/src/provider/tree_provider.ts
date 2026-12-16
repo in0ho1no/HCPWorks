@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { parseModules, Module } from '../parse/file_parse';
+import { Module } from '../parse/file_parse';
 import { ModuleTreeElement } from './tree_element';
 
 /**
@@ -28,6 +28,29 @@ export class ModuleTreeProvider implements vscode.TreeDataProvider<ModuleTreeEle
   private rootElements: ModuleTreeElement[];
 
   /**
+   * 一覧に表示しているファイルのフルパス。まだ何も表示していないときは undefined
+   *
+   * 要素のパスからは求めず、ここに持つ。モジュールの無いファイルを表示しているときも、
+   * どのファイルを表示しているかが分かるようにするためである。
+   * @private
+   */
+  private listedFilePath: string | undefined;
+
+  /**
+   * 一覧に項目が無いときに、一覧のビューに出す案内。項目があるときは undefined
+   *
+   * 案内は、要素として一覧に並べない。並べるとクリックできる行になり、モジュールと同じ扱いを受ける。
+   * @private
+   */
+  private notice: string | undefined;
+
+  /** モジュールの無いファイルを表示しているときの案内 */
+  private static readonly NOTICE_NO_MODULES = 'モジュールが存在しません。';
+
+  /** 読み込めないファイルを表示しているときの案内 */
+  private static readonly NOTICE_UNREADABLE = 'ファイルを読み込めません。';
+
+  /**
    * ModuleTreeProviderのインスタンスを作成する
    */
   constructor() {
@@ -45,6 +68,8 @@ export class ModuleTreeProvider implements vscode.TreeDataProvider<ModuleTreeEle
         ? vscode.TreeItemCollapsibleState.Collapsed
         : vscode.TreeItemCollapsibleState.None;
     const treeItem = new vscode.TreeItem(element.name, collapsibleState);
+
+    // 要素は、すべてモジュールである。クリックでプレビューする
     treeItem.command = {
       command: 'hcpworks.itemClicked',
       title: 'HCPWorks: Item Clicked',
@@ -74,28 +99,60 @@ export class ModuleTreeProvider implements vscode.TreeDataProvider<ModuleTreeEle
   }
 
   /**
-   * ファイルの内容からルート要素を更新する
-   * @param {string} filePath - 解析するファイルのフルパス
-   * @param {string} fileContents - 解析するファイルの内容
+   * 指定したファイルのモジュールで、ルート要素と案内を更新する
+   *
+   * ファイルの読み込みと解析は、呼び出し側が行う。ここでは解析しない。
+   * モジュールの無いファイルと読み込めないファイルでは、ルート要素は空になり、案内が入る。
+   * @param {string} filePath - 一覧に表示するファイルのフルパス
+   * @param {Module[] | undefined} modules - そのファイルを解析して得たモジュールの配列。読み込めなかったときは undefined
    */
-  updateRootElements(filePath: string, fileContents: string): void {
-    const modules = parseModules(fileContents);
-    this.rootElements = this.createModuleElements(filePath, modules);
+  updateRootElements(filePath: string, modules: Module[] | undefined): void {
+    this.listedFilePath = filePath;
+    this.rootElements = (modules ?? []).map((module) => new ModuleTreeElement(filePath, module.name));
+    this.notice = ModuleTreeProvider.noticeFor(modules);
   }
 
   /**
-   * モジュール配列からModuleTreeElement配列を作成する
-   * @param {string} filePath - モジュールのフルパス
-   * @param {Module[]} modules - モジュールの配列
-   * @returns {ModuleTreeElement[]} ModuleTreeElement配列
+   * 一覧に表示しているファイルのフルパスを返す
+   * @returns {string | undefined} フルパス。まだ何も表示していないときは undefined
+   */
+  getListedFilePath(): string | undefined {
+    return this.listedFilePath;
+  }
+
+  /**
+   * 一覧のビューに出す案内を返す
+   * @returns {string | undefined} 案内。一覧に項目があるときは undefined
+   */
+  getNotice(): string | undefined {
+    return this.notice;
+  }
+
+  /**
+   * いま表示している内容が、指定したファイルのモジュールと同じかを判定する
+   *
+   * 比べるのは、一覧に表示するものだけである(ファイル、案内、モジュールの名前と順)。モジュールの本文は比べない。
+   * 読み込めないファイルとして表示しているときは、案内が違うので、同じにならない。
+   * @param {string} filePath - 比べるファイルのフルパス
+   * @param {Module[]} modules - そのファイルを解析して得たモジュールの配列
+   * @returns {boolean} 同じなら true
+   */
+  isShowing(filePath: string, modules: Module[]): boolean {
+    return filePath === this.listedFilePath
+      && this.notice === ModuleTreeProvider.noticeFor(modules)
+      && this.rootElements.length === modules.length
+      && this.rootElements.every((element, index) => element.name === modules[index].name);
+  }
+
+  /**
+   * モジュールの配列に合う案内を返す
    * @private
    */
-  private createModuleElements(filePath: string, modules: Module[]): ModuleTreeElement[] {
-    return modules.length > 0
-      ? modules.map((module, index) =>
-        new ModuleTreeElement(filePath, module.name, module.content)
-      )
-      : [new ModuleTreeElement("", "モジュールが存在しません。", ["",])];
+  private static noticeFor(modules: Module[] | undefined): string | undefined {
+    if (modules === undefined) {
+      return ModuleTreeProvider.NOTICE_UNREADABLE;
+    }
+    return modules.length === 0 ? ModuleTreeProvider.NOTICE_NO_MODULES : undefined;
   }
 
   getRootElements(): ModuleTreeElement[] {

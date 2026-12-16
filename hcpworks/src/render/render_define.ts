@@ -13,6 +13,9 @@ export class DiagramDefine {
   static readonly JUMP_MIN_FLAT = 3;    // ジャンプアーク間の平坦部がこの長さ未満なら1つの橋に結合する
   static readonly LANE_CLEARANCE = 10;  // 同一レーンを共有する垂直線同士に必要なY方向の間隔
 
+  // 接続線の線分グループに付けるクラス名。Webview側がホバー強調の対象として探す
+  static readonly WIRE_CLASS = "hcp-wire";
+
   // Okabe-Ito配色ベース。構造線の黒と衝突する色・白背景で視認しにくい色を避け、
   // 隣り合う宣言順(=隣接レーン)の色相が離れるよう並べている
   static readonly WIRE_COLOR_TABLE = [

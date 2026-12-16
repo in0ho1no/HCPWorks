@@ -571,6 +571,208 @@ suite('SVGRenderer - Wire routing (lanes and jumps)', () => {
       `separate-lane width (${separateRenderer.getSvgWidth()})`);
   });
 
+  /**
+   * 描画結果から、ワイヤーの番号ごとの線分座標を取り出す
+   *
+   * @returns ワイヤーの番号 → [開始X, 開始Y, 終了X, 終了Y] の配列
+   */
+  function wireSegmentsOf(svg: string): Map<string, number[][]> {
+    const pattern = new RegExp(
+      `<g class="${DiagramDefine.WIRE_CLASS}" data-wire="(\\d+)" data-seg="([^"]+)"[^>]*>`, 'g'
+    );
+    const segments = new Map<string, number[][]>();
+    for (const match of svg.matchAll(pattern)) {
+      const list = segments.get(match[1]) ?? [];
+      list.push(match[2].split(',').map(Number));
+      segments.set(match[1], list);
+    }
+    return segments;
+  }
+
+  test('should tag every segment of a wire with the same wire id', () => {
+    // 垂直線と水平線は別パスで出力されるため、1本のワイヤーの線分は離れた位置に現れる。
+    // それでも同じ番号でまとめられること
+    const processLines = ProcessLineProcessor.process([
+      makeLineInfo('processModule'),
+      makeLineInfo('    procA \\out dataLow'),
+      makeLineInfo('    procB \\out dataHigh'),
+    ], 10);
+    const dataLines = DataLineProcessor.process([
+      makeLineInfo('\\data dataHigh'),
+      makeLineInfo('\\data dataLow'),
+    ]);
+    const svg = new SVGRenderer('TaggedWires',
+      new ParseInfo4Render(processLines, dataLines)).render();
+
+    const segments = wireSegmentsOf(svg);
+    assert.deepStrictEqual([...segments.keys()].sort(), ['0', '1']);
+    for (const [wireId, list] of segments) {
+      const verticals = list.filter(([startX, , endX]) => startX === endX);
+      const horizontals = list.filter(([, startY, , endY]) => startY === endY);
+      assert.strictEqual(verticals.length, 1, `wire ${wireId} should have one vertical segment`);
+      assert.strictEqual(horizontals.length, 2, `wire ${wireId} should have the exit and the enter segment`);
+    }
+  });
+
+  test('should tag the segments with their final end points', () => {
+    const processLines = ProcessLineProcessor.process([
+      makeLineInfo('processModule'),
+      makeLineInfo('    procA \\out dataX'),
+    ], 10);
+    const dataLines = DataLineProcessor.process([
+      makeLineInfo('\\data filler'),
+      makeLineInfo('\\data dataX'),
+    ]);
+    const svg = new SVGRenderer('SegmentEnds',
+      new ParseInfo4Render(processLines, dataLines)).render();
+
+    const list = wireSegmentsOf(svg).get('0');
+    assert.ok(list, 'the wire should be tagged');
+    const vertical = list!.find(([startX, , endX]) => startX === endX)!;
+    const laneX = vertical[0];
+    const exit = list!.find(([, startY, endX, endY]) => startY === endY && endX === laneX)!;
+    const enter = list!.find(([startX, startY, , endY]) => startY === endY && startX === laneX)!;
+    assert.ok(exit, 'the exit segment should end at the lane');
+    assert.ok(enter, 'the enter segment should start at the lane');
+
+    // データ側の水平線の終端はデータ部の配置後に確定する。仮置き(レーンX)のままだと
+    // 長さ0の線分として記録され、Webview側でその線分に近づいても拾えなくなる
+    assert.ok(enter[2] > laneX, `the enter segment should reach the data element: ${enter}`);
+
+    // 記録した座標が実際に描いた線と一致すること
+    const [startX, startY, endX, endY] = vertical;
+    assert.ok(
+      svg.includes(`<line x1="${startX}" y1="${startY}" x2="${endX}" y2="${endY}" `),
+      'the tagged vertical segment should match the drawn line'
+    );
+  });
+
+  test('should tag a jumping segment with the spans of the arcs it draws', () => {
+    // procA の水平線が procB の垂直線をジャンプアークで跨ぐ配置
+    const processLines = ProcessLineProcessor.process([
+      makeLineInfo('processModule'),
+      makeLineInfo('    procA \\out dataLow'),
+      makeLineInfo('    procB \\out dataHigh'),
+    ], 10);
+    const dataLines = DataLineProcessor.process([
+      makeLineInfo('\\data dataHigh'),
+      makeLineInfo('\\data dataLow'),
+    ]);
+    const svg = new SVGRenderer('JumpTags',
+      new ParseInfo4Render(processLines, dataLines)).render();
+
+    // アークは直線から離れて描かれるため、Webview側は属性の値でアークまでの距離を求める。
+    // 属性が実際に描いたアークと食い違うと、アークの上に居ても拾えなくなる
+    const groups = [...svg.matchAll(new RegExp(
+      `<g class="${DiagramDefine.WIRE_CLASS}"[^>]* data-seg="([^"]+)" data-jumps="([^"]+)">\\s*<path d="([^"]+)"`, 'g'
+    ))];
+    assert.ok(groups.length > 0, 'the jumping segment should carry data-jumps');
+
+    let taggedArcs = 0;
+    for (const [, seg, jumps, d] of groups) {
+      const y = Number(seg.split(',')[1]);
+      for (const jump of jumps.split(';')) {
+        const [startX, endX, height] = jump.split(',').map(Number);
+        assert.strictEqual(height, DiagramDefine.JUMP_RADIUS);
+        assert.ok(
+          d.includes(`${startX} ${y} A ${(endX - startX) / 2} ${height} 0 0 1 ${endX} ${y}`),
+          `the path should draw the tagged arc ${jump}: ${d}`
+        );
+        taggedArcs++;
+      }
+    }
+    assert.strictEqual(taggedArcs, [...svg.matchAll(new RegExp(jumpArcPattern, 'g'))].length,
+      'every drawn arc should be tagged');
+  });
+
+  test('should not tag a segment without arcs', () => {
+    const processLines = ProcessLineProcessor.process([
+      makeLineInfo('processModule'),
+      makeLineInfo('    procA \\out dataA'),
+    ], 10);
+    const dataLines = DataLineProcessor.process([
+      makeLineInfo('\\data dataA'),
+    ]);
+    const svg = new SVGRenderer('NoJumpTags',
+      new ParseInfo4Render(processLines, dataLines)).render();
+
+    assert.ok(svg.includes(`class="${DiagramDefine.WIRE_CLASS}"`), 'the wire should be tagged');
+    assert.ok(!svg.includes('data-jumps'), 'a segment without arcs should not carry data-jumps');
+  });
+
+  test('should give wires drawn on the same line the same jump arcs where they overlap', () => {
+    // Webview側のホバー強調は、同じ直線に重なる線同士を「アークの下の直線」も含めて比べ、
+    // まとめて強調する。これは、重なる区間ではアークの形が一致することを前提にしている。
+    // ワイヤーは1つのデータ行にしか繋がらず、自分の垂直線を同じ直線上のワイヤーに
+    // 跨がれないので成り立つ。配線の規則を変えてこのテストが失敗するようになったら、
+    // Webview側の重なり判定(svg_content.ts)も、描かれた形同士で比べるように見直すこと
+    let seed = 20261208;
+    const random = (count: number): number => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return Math.floor(seed / 4294967296 * count);
+    };
+    const groupPattern = new RegExp(
+      `<g class="${DiagramDefine.WIRE_CLASS}" data-wire="(\\d+)" data-seg="([^"]+)"(?: data-jumps="([^"]+)")?>`, 'g'
+    );
+
+    let sharedPairs = 0;
+    let sharedPairsWithArcs = 0;
+    for (let chart = 0; chart < 200; chart++) {
+      // 入出力をランダムに持つ処理を並べる。同じ処理が複数の入力を持つと処理側の水平線が、
+      // 複数の処理が同じデータを入力にするとデータ側の水平線が、同じ直線に重なる
+      const names = Array.from({ length: 3 + random(8) }, (_, index) => `data${index}`);
+      const processTexts = ['processModule'];
+      for (let index = 4 + random(16); index > 0; index--) {
+        let text = `    proc${index}`;
+        for (let io = random(4); io > 0; io--) {
+          text += ` ${random(2) === 0 ? '\\in' : '\\out'} ${names[random(names.length)]}`;
+        }
+        processTexts.push(text);
+      }
+      const svg = new SVGRenderer('SharedLines', new ParseInfo4Render(
+        ProcessLineProcessor.process(processTexts.map(makeLineInfo), 10),
+        DataLineProcessor.process(names.map(name => makeLineInfo(`\\data ${name}`)))
+      )).render();
+
+      const horizontals = [...svg.matchAll(groupPattern)]
+        .map(([, wireId, seg, jumps]) => {
+          const [startX, startY, endX, endY] = seg.split(',').map(Number);
+          return {
+            wireId, startY, endY, x1: Math.min(startX, endX), x2: Math.max(startX, endX),
+            jumps: (jumps ?? '').split(';').filter(jump => jump !== '').map(jump => jump.split(',').map(Number)),
+          };
+        })
+        .filter(segment => segment.startY === segment.endY);
+
+      for (const [index, a] of horizontals.entries()) {
+        for (const b of horizontals.slice(index + 1)) {
+          const from = Math.max(a.x1, b.x1);
+          const to = Math.min(a.x2, b.x2);
+          if (a.wireId === b.wireId || a.startY !== b.startY || from >= to) {
+            continue;
+          }
+
+          // 重なる区間に掛かるアークの一覧
+          const arcsOf = (segment: typeof a): string => segment.jumps
+            .filter(([startX, endX]) => startX < to && from < endX)
+            .map(jump => jump.join(','))
+            .join(';');
+          sharedPairs++;
+          if (arcsOf(a) !== '') {
+            sharedPairsWithArcs++;
+          }
+          assert.strictEqual(arcsOf(a), arcsOf(b),
+            `chart ${chart}: wires ${a.wireId} and ${b.wireId} overlap on y=${a.startY} (x=${from}..${to}) ` +
+            `but draw different arcs: ${processTexts.join(' / ')}`);
+        }
+      }
+    }
+
+    // 重なる線と、その区間のアークが実際に現れていること(前提を確かめられていること)
+    assert.ok(sharedPairs > 100, `overlapping wires should appear: ${sharedPairs}`);
+    assert.ok(sharedPairsWithArcs > 100, `overlapping wires with arcs should appear: ${sharedPairsWithArcs}`);
+  });
+
   test('should write back connectLine to DataInfo after render', () => {
     const processLines = ProcessLineProcessor.process([
       makeLineInfo('processModule'),

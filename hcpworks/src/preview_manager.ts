@@ -1,3 +1,4 @@
+import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { SvgContent } from './svg_content';
@@ -8,8 +9,16 @@ import { SvgContent } from './svg_content';
 export class PreviewManager {
   private previewPanel: vscode.WebviewPanel | undefined;
 
-  /** パネルのタブアイコン解決に使う拡張機能ルートURI */
+  /** パネルのタブアイコンと Webview のスクリプトの解決に使う拡張機能ルートURI */
   private readonly extensionUri: vscode.Uri;
+
+  /**
+   * 読み込みに成功した Webview のスクリプト
+   *
+   * 覚えておくのは成功した内容だけにする。失敗を覚えると、watch での起動直後のように
+   * バンドルがまだ出来ていない瞬間に当たったとき、起動し直すまで立ち直れない。
+   */
+  private webviewScript: string | undefined;
 
   /** プレビュー対象が未確定の間に表示する既定タイトル */
   private static readonly DEFAULT_TITLE = 'HCP Preview';
@@ -17,7 +26,7 @@ export class PreviewManager {
   /**
    * PreviewManagerクラスの新しいインスタンスを作成する
    *
-   * @param extensionUri - 拡張機能ルートのURI(アイコンパスの解決に使用)
+   * @param extensionUri - 拡張機能ルートのURI(アイコンと Webview のスクリプトのパスの解決に使用)
    */
   constructor(extensionUri: vscode.Uri) {
     this.extensionUri = extensionUri;
@@ -83,8 +92,17 @@ export class PreviewManager {
 
   /**
    * プレビューを更新する
+   *
+   * Webview のスクリプトを読めないときは、エラーを表示して何もしない。
+   * スクリプトの無いプレビューは表示だけされて操作できないため、パネルも作らない。
    */
   public updatePreview(svgContent: SvgContent): void {
+    // パネルを作る前に読む。読めなければ、空のパネルを残さずに終える
+    const script = this.loadWebviewScript();
+    if (script === undefined) {
+      return;
+    }
+
     // Webview パネルが存在しない場合は新規作成
     if (!this.previewPanel) {
       this.previewPanel = this.createWebviewPanel();
@@ -94,7 +112,29 @@ export class PreviewManager {
     this.previewPanel.title = PreviewManager.buildTitle(svgContent);
 
     // HTMLコンテンツを更新
-    this.previewPanel.webview.html = svgContent.getHtmlWrappedSvg();
+    this.previewPanel.webview.html = svgContent.getHtmlWrappedSvg(script);
+  }
+
+  /**
+   * Webview のスクリプト(dist/webview.js)を読む
+   *
+   * コンストラクタでは読まない。プレビューを開かない使い方まで、読み込みの失敗に巻き込まないためである。
+   *
+   * @returns スクリプトの内容。読めなければ undefined(エラーは表示済み)
+   */
+  private loadWebviewScript(): string | undefined {
+    if (this.webviewScript !== undefined) {
+      return this.webviewScript;
+    }
+
+    const scriptPath = path.join(this.extensionUri.fsPath, 'dist', 'webview.js');
+    try {
+      this.webviewScript = fs.readFileSync(scriptPath, 'utf8');
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      vscode.window.showErrorMessage(`Failed to load the preview script: ${message}`);
+    }
+    return this.webviewScript;
   }
 
   /**

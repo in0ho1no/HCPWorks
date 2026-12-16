@@ -1,6 +1,7 @@
 import { TableData } from './parse/file_parse';
 import { SvgFigureDefine } from './render/svg_figure_define';
 import { SvgFigureText } from './render/svg_figure_text';
+import { WebviewDefine } from './webview/webview_define';
 
 /**
  * SVGコンテンツを管理する
@@ -8,28 +9,18 @@ import { SvgFigureText } from './render/svg_figure_text';
  * このクラスはSVG要素の名前、変換元のテキスト、変換後のSVGを管理します。
  */
 export class SvgContent {
-  /**
-   * ラスタライズ後の画像の長辺の上限(ピクセル)
-   *
-   * Canvasには寸法の上限があり、超えると例外を投げないまま空の画像が出力される。
-   * 上限値はブラウザ・GPUに依存するため、広く安全とされる値を採用する。
-   */
-  public static readonly MAX_EXPORT_PIXELS = 8192;
-
-  /**
-   * 表示状態を保持するモジュールの上限件数
-   *
-   * Webviewの状態はパネルが生きている間ずっと残るため、上限が無いと際限なく増える。
-   * 超えた分は最後に見たものから遠い順に捨てる。
-   */
-  public static readonly MAX_STATE_ENTRIES = 20;
-
-  /**
-   * 表示状態の保存を間引く間隔(ミリ秒)
-   *
-   * スクロールとズームは1操作で何度もイベントが飛ぶため、そのたびに保存すると頻度が高すぎる。
-   */
-  public static readonly SAVE_DEBOUNCE_MS = 200;
+  // Webview のスクリプトと共有する定数。実体と説明は WebviewDefine にある。
+  // Webview 側は WebviewDefine を直接読む(このファイルを読むと、拡張機能側のコードが Webview のバンドルに入る)
+  public static readonly MAX_EXPORT_PIXELS = WebviewDefine.MAX_EXPORT_PIXELS;
+  public static readonly MAX_STATE_ENTRIES = WebviewDefine.MAX_STATE_ENTRIES;
+  public static readonly SAVE_DEBOUNCE_MS = WebviewDefine.SAVE_DEBOUNCE_MS;
+  public static readonly WIRE_ACTIVE_CLASS = WebviewDefine.WIRE_ACTIVE_CLASS;
+  public static readonly WIRE_HOVER_TOLERANCE_PX = WebviewDefine.WIRE_HOVER_TOLERANCE_PX;
+  public static readonly WIRE_HOVER_MIN_TOLERANCE = WebviewDefine.WIRE_HOVER_MIN_TOLERANCE;
+  public static readonly WIRE_HOVER_ON_LINE_PX = WebviewDefine.WIRE_HOVER_ON_LINE_PX;
+  public static readonly WIRE_PINNED_CLASS = WebviewDefine.WIRE_PINNED_CLASS;
+  public static readonly WIRE_PIN_RELEASE_DELAY_MS = WebviewDefine.WIRE_PIN_RELEASE_DELAY_MS;
+  public static readonly WIRE_PIN_DRAG_DISTANCE_PX = WebviewDefine.WIRE_PIN_DRAG_DISTANCE_PX;
 
   private _name: string;
   private _sourcePath: string;
@@ -255,22 +246,16 @@ export class SvgContent {
   }
 
   /**
-   * HTMLコンテンツを取得する
-   * 
-   * @returns HTMLコンテンツ
+   * プレビューのスタイルシート(`<style>` の中身)を取得する
+   *
+   * 中身は固定で、モジュールによって変わらない。埋め込んでいる値は、接続線の強調のクラス名(ホバーと固定)と、
+   * 表の装飾の背景色(図の装飾と同じ色)だけである。
+   * 行頭の字下げは、埋め込み先(getHtmlWrappedSvg の `<style>`)に合わせてある。
+   *
+   * @returns スタイルシートの文字列
    */
-  getHtmlWrappedSvg(): string {
-    const hasTables = this._tables.length > 0;
-    const hiddenStyle = 'display:none';
-
+  private getStyleSheet(): string {
     return `
-      <!DOCTYPE html>
-      <html lang="en">
-      <head>
-        <meta charset="UTF-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <title>HCP Preview</title>
-        <style>
           body {
             margin: 0;
             padding: 0;
@@ -379,6 +364,19 @@ export class SvgContent {
             display: block;
           }
 
+          /* 接続線の強調(ホバーと、クリックでの固定)
+             エクスポートは #svgContainer 内のSVGだけを直列化して画像化するため、
+             ここのスタイルは出力画像へ反映されない。
+             太さや端の形を変えるときは WIRE_HOVER_MIN_TOLERANCE も見直すこと。
+             固定はホバーと同じ見た目にしている。クラスは別なので、見分けたくなったらここを分ければよい */
+          .${SvgContent.WIRE_ACTIVE_CLASS} line,
+          .${SvgContent.WIRE_ACTIVE_CLASS} path,
+          .${SvgContent.WIRE_PINNED_CLASS} line,
+          .${SvgContent.WIRE_PINNED_CLASS} path {
+            stroke-width: 3;
+            stroke-linecap: square;
+          }
+
           .hcp-tables {
             padding: 8px;
           }
@@ -423,7 +421,36 @@ export class SvgContent {
             background-color: ${SvgFigureDefine.DECORATION_ERROR_BG_COLOR};
             color: #1f1f1f;
           }
-        </style>
+        `;
+  }
+
+  /**
+   * HTMLコンテンツを取得する
+   *
+   * Webview のスクリプトは別のバンドル(dist/webview.js)になっている。
+   * このクラスはファイルを読まず、呼び出し側が読んだ内容を受け取って `<script>` へ埋め込む。
+   *
+   * 組み立てるときの決まりが2つある。
+   * - 設定のJSON(#previewConfig)は、スクリプトより前に置く。
+   *   スクリプトはHTMLの解析と同時に動くため、後ろにあると読めない
+   * - スクリプトは、テンプレート文字列へそのまま展開する。`String.prototype.replace` の置換先として渡すと、
+   *   スクリプトの中の `$&` や `$'` が特別な意味で展開されて壊れる
+   *
+   * @param script - `<script>` の中へ埋め込む Webview のスクリプト
+   * @returns HTMLコンテンツ
+   */
+  getHtmlWrappedSvg(script: string): string {
+    const hasTables = this._tables.length > 0;
+    const hiddenStyle = 'display:none';
+
+    return `
+      <!DOCTYPE html>
+      <html lang="en">
+      <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>HCP Preview</title>
+        <style>${this.getStyleSheet()}</style>
       </head>
       <body>
       <div class="preview-toolbar" id="previewToolbar">
@@ -445,342 +472,9 @@ export class SvgContent {
         </div>
       </div>
 
+      <script type="application/json" id="previewConfig">${this.toScriptLiteral({ stateKey: this.getStateKey() })}</script>
       <script>
-        // 拡張機能との通信用API
-        const vscode = acquireVsCodeApi();
-
-        /**
-         * 表示中のチャートをCanvasへラスタライズする
-         *
-         * 画像保存とクリップボードへのコピーで同じ倍率計算を共有するため、
-         * 「Canvasを作るところまで」を切り出してある。
-         * 出力形式の違いは呼び出し側が描画済みCanvasから作る。
-         *
-         * @param onSuccess - 描画済みCanvasを受け取る関数
-         * @param onError - 失敗理由(文字列)を受け取る関数
-         */
-        const rasterize = (onSuccess, onError) => {
-          try {
-            const svgElement = document.querySelector('#svgContainer svg');
-            if (!svgElement) {
-              onError('SVG element not found.');
-              return;
-            }
-
-            // SVGを文字列化してdata URL化する
-            const svgString = new XMLSerializer().serializeToString(svgElement);
-            const svgDataUrl = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svgString);
-
-            // SVGのwidth/heightを取得する
-            const width = svgElement.width.baseVal.value || svgElement.viewBox.baseVal.width;
-            const height = svgElement.height.baseVal.value || svgElement.viewBox.baseVal.height;
-
-            // 粗さを抑えるため2倍解像度でラスタライズする
-            // ただしCanvasには寸法の上限があり、超えると例外も出ないまま空の画像になる。
-            // 長辺が上限を超える場合は倍率を下げ、等倍でも超えるなら縮小する
-            const maxPixels = ${SvgContent.MAX_EXPORT_PIXELS};
-            const longerSide = Math.max(width, height);
-            const scale = longerSide > 0 ? Math.min(2, maxPixels / longerSide) : 2;
-
-            const image = new Image();
-            image.onload = () => {
-              try {
-                const canvas = document.createElement('canvas');
-                // canvas.width は整数へ切り捨てられるため、描画側と食い違わないよう丸めた値を使う
-                canvas.width = Math.max(1, Math.round(width * scale));
-                canvas.height = Math.max(1, Math.round(height * scale));
-                const ctx = canvas.getContext('2d');
-                ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
-                onSuccess(canvas);
-              } catch (err) {
-                onError(String(err));
-              }
-            };
-            image.onerror = () => {
-              onError('Failed to load SVG image.');
-            };
-            image.src = svgDataUrl;
-          } catch (err) {
-            onError(String(err));
-          }
-        };
-
-        // 拡張機能からの要求を受け付ける
-        window.addEventListener('message', (event) => {
-          const message = event.data;
-          if (!message) {
-            return;
-          }
-
-          // 表示状態を初期化して全体を見渡せる状態へ戻す
-          if (message.command === 'resetView') {
-            resetView();
-            return;
-          }
-
-          if (message.command !== 'exportImage') {
-            return;
-          }
-
-          const requestId = message.requestId;
-
-          // 形式に応じたMIMEタイプを決定する(未知の形式はPNG扱い)
-          const mimeMap = { png: 'image/png', jpeg: 'image/jpeg', webp: 'image/webp' };
-          const mime = mimeMap[message.format] || 'image/png';
-
-          rasterize(
-            (canvas) => {
-              try {
-                const dataUrl = canvas.toDataURL(mime);
-                vscode.postMessage({ command: 'exportImageResult', requestId, dataUrl });
-              } catch (err) {
-                vscode.postMessage({ command: 'exportImageResult', requestId, error: String(err) });
-              }
-            },
-            (error) => {
-              vscode.postMessage({ command: 'exportImageResult', requestId, error });
-            }
-          );
-        });
-
-        // 初期ズームレベル
-        let scale = 1;
-        // 最小・最大ズームレベル
-        const minScale = 0.1;
-        const maxScale = 10;
-        // スケーリング速度
-        const scaleSpeed = 0.1;
-
-        // テーブルペインの高さの下限(ピクセル)と、ウィンドウ高さに対する上限の割合
-        // CSSの min-height / max-height と揃えること
-        const minPaneHeight = 60;
-        const maxPaneHeightRatio = 0.85;
-
-        // 表示状態の保存キー。パネルは使い回されるためモジュール単位で分ける
-        const stateKey = ${this.toScriptLiteral(this.getStateKey())};
-        const maxStateEntries = ${SvgContent.MAX_STATE_ENTRIES};
-        const saveDebounceMs = ${SvgContent.SAVE_DEBOUNCE_MS};
-
-        const container = document.getElementById('svgContainer');
-        const svgPane = document.getElementById('svgPane');
-        const tablePane = document.getElementById('tablePane');
-
-        // ドラッグで指定されたテーブルペインの高さ(未指定ならCSSの既定に任せる)
-        let tablePaneHeight = null;
-
-        const restoreScrollPosition = (element, position) => {
-          if (!element || !position) { return; }
-          element.scrollLeft = position.left || 0;
-          element.scrollTop = position.top || 0;
-        };
-
-        const getScrollPosition = (element) => ({
-          left: element ? element.scrollLeft : 0,
-          top: element ? element.scrollTop : 0,
-        });
-
-        /**
-         * 数値として妥当なら範囲へ収めて返す
-         *
-         * 保存値はウィンドウの大きさが変わった後でも読み出されるため、
-         * そのまま適用すると画面を占有したり、操作不能な倍率になったりする。
-         *
-         * @returns 範囲へ収めた数値。数値として解釈できなければ null
-         */
-        const clampNumber = (value, min, max) => {
-          const number = Number(value);
-          if (!Number.isFinite(number)) { return null; }
-          return Math.min(max, Math.max(min, number));
-        };
-
-        /** 保存済みの表示状態を配列として取り出す(未保存や壊れていれば空配列) */
-        const loadStateEntries = () => {
-          const stored = vscode.getState();
-          return stored && Array.isArray(stored.entries) ? stored.entries : [];
-        };
-
-        // 間引き待ちの保存を保持するタイマー
-        let saveTimer = 0;
-
-        /** 表示中のモジュールの表示状態を、間引かずにその場で保存する */
-        const savePreviewStateNow = () => {
-          // 間引き待ちが残っていると同じ内容をもう一度書くことになるため取り消す
-          clearTimeout(saveTimer);
-          saveTimer = 0;
-
-          // 同じキーの記録を除いてから先頭へ入れ直し、上限を超えた古い分を捨てる
-          const entries = loadStateEntries().filter((entry) => entry && entry.key !== stateKey);
-          entries.unshift({
-            key: stateKey,
-            scale,
-            tablePaneHeight,
-            scroll: {
-              svgPane: getScrollPosition(svgPane),
-              tablePane: getScrollPosition(tablePane),
-            },
-          });
-          vscode.setState({ entries: entries.slice(0, maxStateEntries) });
-        };
-
-        // スクロールとズームは1操作で何度もイベントが飛ぶため、保存を間引く
-        // 単発の操作(リセット・ドラッグ完了・破棄前)は savePreviewStateNow を直接呼ぶこと
-        const savePreviewState = () => {
-          clearTimeout(saveTimer);
-          saveTimer = setTimeout(savePreviewStateNow, saveDebounceMs);
-        };
-
-        const previousState = loadStateEntries().find((entry) => entry && entry.key === stateKey) || {};
-
-        // 倍率は保存時と同じ範囲へ収める。解釈できない値は等倍として扱う
-        scale = clampNumber(previousState.scale, minScale, maxScale) ?? 1;
-        if (scale !== 1) {
-          container.style.transform = \`scale(\${scale})\`;
-        }
-
-        // ペイン高さは絶対ピクセルで保存されるため、ウィンドウが当時より小さいと収まらない
-        if (tablePane && previousState.tablePaneHeight != null) {
-          const paneLimit = Math.max(minPaneHeight, window.innerHeight * maxPaneHeightRatio);
-          tablePaneHeight = clampNumber(previousState.tablePaneHeight, minPaneHeight, paneLimit);
-          if (tablePaneHeight !== null) {
-            tablePane.style.flex = \`0 0 \${tablePaneHeight}px\`;
-          }
-        }
-
-        requestAnimationFrame(() => {
-          restoreScrollPosition(svgPane, previousState.scroll && previousState.scroll.svgPane);
-          restoreScrollPosition(tablePane, previousState.scroll && previousState.scroll.tablePane);
-        });
-
-        svgPane.addEventListener('scroll', savePreviewState);
-        if (tablePane) {
-          tablePane.addEventListener('scroll', savePreviewState);
-        }
-        // 間引き待ちのまま破棄・非表示になると保存が実行されないため、その場で書き出す
-        // プレビューの更新やモジュールの切り替えはHTMLごと差し替わるので、ここが最後の機会になる
-        window.addEventListener('beforeunload', savePreviewStateNow);
-        window.addEventListener('pagehide', savePreviewStateNow);
-        document.addEventListener('visibilitychange', () => {
-          if (document.visibilityState === 'hidden') {
-            savePreviewStateNow();
-          }
-        });
-
-        // フォーカスが外れた時点、ポインタがプレビューから出た時点でも書き出す
-        //
-        // getState()は「iframe生成時のスナップショット」を返すため、差し替え後のページは
-        // 旧ページの遅れた保存を読み取れない。切り替えより前に確定させる機会を増やす。
-        //
-        // blurだけでは足りない。パネルは preserveFocus: true で開くため、
-        // ホイール操作だけではフォーカスが移らず、blurが一度も発火しないことがある。
-        // マウスでモジュールを切り替える経路は pointerleave で拾える。
-        //
-        // なお自動再描画のようにフォーカスもポインタも動かない経路は残る。
-        // 追い越しを完全に無くすには状態の所有を拡張機能ホストへ移す必要があり、
-        // ここまではあくまで競合を減らすための best-effort
-        window.addEventListener('blur', savePreviewStateNow);
-        document.documentElement.addEventListener('pointerleave', savePreviewStateNow);
-
-        // ズーム倍率とスクロール位置を初期状態へ戻す
-        // 拡大したまま位置を見失った場合の復帰手段として用いる
-        const resetView = () => {
-          scale = 1;
-          container.style.transform = 'scale(1)';
-          restoreScrollPosition(svgPane, { left: 0, top: 0 });
-          restoreScrollPosition(tablePane, { left: 0, top: 0 });
-          savePreviewStateNow();
-        };
-
-        // 操作の結果を一定時間だけ表示する
-        const toast = document.getElementById('previewToast');
-        let toastTimer = 0;
-        const showToast = (text) => {
-          toast.textContent = text;
-          toast.hidden = false;
-          clearTimeout(toastTimer);
-          toastTimer = setTimeout(() => { toast.hidden = true; }, 2500);
-        };
-
-        /**
-         * 表示中のチャートをPNGとしてクリップボードへ書き込む
-         *
-         * クリップボードへの書き込みは「文書がフォーカスされていること」と
-         * 「ユーザー操作起点であること」を要求するため、タイトルバーのコマンドからではなく
-         * Webview内のボタンから直接呼ぶ必要がある。
-         */
-        const copyImageToClipboard = () => {
-          if (!navigator.clipboard || typeof ClipboardItem === 'undefined') {
-            showToast('Clipboard is not available');
-            return;
-          }
-
-          rasterize(
-            (canvas) => {
-              canvas.toBlob((blob) => {
-                if (!blob) {
-                  showToast('Copy failed');
-                  return;
-                }
-                navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
-                  .then(() => showToast('Copied to clipboard'))
-                  .catch(() => showToast('Copy failed'));
-              }, 'image/png');
-            },
-            () => showToast('Copy failed')
-          );
-        };
-
-        document.getElementById('resetViewButton').addEventListener('click', resetView);
-        document.getElementById('copyImageButton').addEventListener('click', copyImageToClipboard);
-
-        // SVGペインのみCtrl+Wheelでズーム（テーブルペインのスクロールと干渉しない）
-        svgPane.addEventListener('wheel', (event) => {
-          if (event.ctrlKey) {
-            event.preventDefault();
-            const delta = event.deltaY > 0 ? -scaleSpeed : scaleSpeed;
-            scale = Math.max(minScale, Math.min(maxScale, scale + delta));
-            container.style.transform = \`scale(\${scale})\`;
-            savePreviewState();
-          }
-        }, { passive: false });
-
-        // ダブルクリックでズームをリセット
-        container.addEventListener('dblclick', () => {
-          scale = 1;
-          container.style.transform = 'scale(1)';
-          savePreviewStateNow();
-        });
-
-        // スプリッターのドラッグでテーブルペインの幅を変更する
-        const splitter = document.getElementById('splitter');
-        if (splitter && tablePane) {
-          let isResizing = false;
-          let startY = 0;
-          let startHeight = 0;
-
-          splitter.addEventListener('mousedown', (e) => {
-            isResizing = true;
-            startY = e.clientY;
-            startHeight = tablePane.getBoundingClientRect().height;
-            document.body.style.userSelect = 'none';
-            document.body.style.cursor = 'row-resize';
-          });
-
-          document.addEventListener('mousemove', (e) => {
-            if (!isResizing) { return; }
-            tablePaneHeight = Math.max(minPaneHeight, startHeight + e.clientY - startY);
-            tablePane.style.flex = \`0 0 \${tablePaneHeight}px\`;
-          });
-
-          document.addEventListener('mouseup', () => {
-            if (isResizing) {
-              isResizing = false;
-              document.body.style.userSelect = '';
-              document.body.style.cursor = '';
-              // ドラッグの終わりは単発の操作なので間引かずに保存する
-              savePreviewStateNow();
-            }
-          });
-        }
+      ${script}
       </script>
       </body>
       </html>
