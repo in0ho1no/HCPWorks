@@ -1228,14 +1228,21 @@ function pinnedWires(harness: WebviewHarness): string[] {
 }
 
 /**
- * 指定のクライアント座標をクリックする
+ * 指定の要素の、指定のクライアント座標をクリックする(押して、同じ位置で離す)
  *
- * @param count - 続けて押した回数。ダブルクリックの2回目なら 2(ブラウザが click の detail へ入れる値)
+ * 実ブラウザと同じく、mousedown、click の順で届ける。
+ *
+ * @param count - 続けて押した回数。ダブルクリックの2回目なら 2(ブラウザが mousedown と click の detail へ入れる値)
  */
+function clickOn(harness: WebviewHarness, element: HTMLElement, clientX: number, clientY: number, count = 1): void {
+  for (const type of ['mousedown', 'click']) {
+    element.dispatchEvent(new harness.window.MouseEvent(type, { clientX, clientY, detail: count, bubbles: true }));
+  }
+}
+
+/** チャートの領域の、指定のクライアント座標をクリックする。count は clickOn と同じ */
 function clickAt(harness: WebviewHarness, clientX: number, clientY: number, count = 1): void {
-  harness.element('svgPane').dispatchEvent(
-    new harness.window.MouseEvent('click', { clientX, clientY, detail: count, bubbles: true })
-  );
+  clickOn(harness, harness.element('svgPane'), clientX, clientY, count);
 }
 
 /** 処理側の水平線・垂直線・データ側の水平線からなる1本の接続線 */
@@ -2194,10 +2201,22 @@ suite('SvgContent - Webview runtime - wire pin', () => {
     clickAt(harness, clientX, clientY, count);
   }
 
-  /** 指定のクライアント座標でボタンを押す(離すのは、その後の click が表す) */
+  /** 指定のクライアント座標でボタンを押す。離すのは releaseAt で行う */
   function pressAt(clientX: number, clientY: number): void {
     harness.element('svgPane').dispatchEvent(
-      new harness.window.MouseEvent('mousedown', { clientX, clientY, bubbles: true })
+      new harness.window.MouseEvent('mousedown', { clientX, clientY, detail: 1, bubbles: true })
+    );
+  }
+
+  /**
+   * 押していたボタンを、指定のクライアント座標まで動かして離す
+   *
+   * ブラウザは、押した位置から動かして離したときも、離した位置に click を届ける。
+   */
+  function releaseAt(clientX: number, clientY: number): void {
+    movePointer(harness, clientX, clientY);
+    harness.element('svgPane').dispatchEvent(
+      new harness.window.MouseEvent('click', { clientX, clientY, detail: 1, bubbles: true })
     );
   }
 
@@ -2336,13 +2355,26 @@ suite('SvgContent - Webview runtime - wire pin', () => {
       await waitForRelease();
       assert.deepStrictEqual(pinnedWires(harness), ['0']);
     });
+
+    test(`should not change the pin by a double click on ${place} that ends before the previous pin is released`, async () => {
+      harness = createWebview({ svg: wireChart(SEPARATE_WIRES) });
+      moveAndClick(150, 50);
+
+      // 2回目のクリックが、前の固定が外れるのを待たずに届いた場合。
+      // 外すまでの待ち時間を延ばしたときは、この順になる
+      moveAndClick(150, clientY);
+      clickAt(harness, 150, clientY, 2);
+      finishDoubleClick();
+      assert.deepStrictEqual(pinnedWires(harness), ['0']);
+
+      await waitForRelease();
+      assert.deepStrictEqual(pinnedWires(harness), ['0']);
+    });
   }
 
   test('should not pin a wire by a double click on it', async () => {
     harness = createWebview({ svg: wireChart(SEPARATE_WIRES) });
 
-    // 2回目のクリックが、前の固定が外れるのを待たずに届いた場合。
-    // 外すまでの待ち時間を延ばしたときは、この順になる
     moveAndClick(150, 50);
     clickAt(harness, 150, 50, 2);
     finishDoubleClick();
@@ -2351,12 +2383,47 @@ suite('SvgContent - Webview runtime - wire pin', () => {
     assert.deepStrictEqual(pinnedWires(harness), []);
   });
 
+  // 続けて押した回数は、ブラウザが位置と時間で数える。どの要素を押したかは関係しない。
+  // そのため、1回目がチャートの領域に届かないまま、2回目(回数 2)だけが領域に届くことがある。
+  // そのときに、関係の無い昔の固定へ戻さないこと。
+  // 固定を線0から線1へ移してから確かめる。昔の固定(線0)へ戻ると、結果が変わる
+  for (const { start, firstClick } of [
+    {
+      start: 'clicked outside of the chart pane',
+      firstClick: () => clickOn(harness, harness.element('previewToolbar'), 150, 100),
+    },
+    {
+      start: 'pressed in the chart pane and released outside of it',
+      firstClick: () => {
+        // 押した要素と離した要素が違うとき、ブラウザは、両方を含む要素へ click を届ける。チャートの領域には届かない
+        pressAt(150, 100);
+        harness.window.document.body.dispatchEvent(
+          new harness.window.MouseEvent('click', { clientX: 150, clientY: 100, detail: 1, bubbles: true })
+        );
+      },
+    },
+  ]) {
+    test(`should not go back to an old pin by the second click of a double click that is ${start}`, async () => {
+      harness = createWebview({ svg: wireChart(SEPARATE_WIRES) });
+      moveAndClick(150, 50);
+      moveAndClick(150, 150);
+      await waitForRelease();
+      assert.deepStrictEqual(pinnedWires(harness), ['1']);
+
+      firstClick();
+      clickAt(harness, 150, 100, 2);
+      await waitForRelease();
+
+      assert.deepStrictEqual(pinnedWires(harness), ['1']);
+    });
+  }
+
   test('should take a press and a release within the drag distance as a click', () => {
     harness = createWebview({ svg: wireChart(SEPARATE_WIRES) });
 
     // 押してから離すまでに、手ぶれで少し動いた場合
     pressAt(150, 50);
-    moveAndClick(150 + SvgContent.WIRE_PIN_DRAG_DISTANCE_PX, 50);
+    releaseAt(150 + SvgContent.WIRE_PIN_DRAG_DISTANCE_PX, 50);
 
     assert.deepStrictEqual(pinnedWires(harness), ['0']);
   });
@@ -2366,7 +2433,7 @@ suite('SvgContent - Webview runtime - wire pin', () => {
 
     // 文字の範囲選択など。ブラウザは、ドラッグを終えて離した位置にも click を届ける
     pressAt(150, 50);
-    moveAndClick(150 + SvgContent.WIRE_PIN_DRAG_DISTANCE_PX + 1, 50);
+    releaseAt(150 + SvgContent.WIRE_PIN_DRAG_DISTANCE_PX + 1, 50);
 
     assert.deepStrictEqual(activeWires(harness), ['0']);
     assert.deepStrictEqual(pinnedWires(harness), []);
@@ -2377,7 +2444,7 @@ suite('SvgContent - Webview runtime - wire pin', () => {
     moveAndClick(150, 50);
 
     pressAt(120, 100);
-    moveAndClick(180, 100);
+    releaseAt(180, 100);
     await waitForRelease();
 
     assert.deepStrictEqual(pinnedWires(harness), ['0']);
@@ -2391,7 +2458,7 @@ suite('SvgContent - Webview runtime - wire pin', () => {
     // 押した位置と離した位置は近いが、その間に大きく動いている
     pressAt(120, 100);
     movePointer(harness, 180, 100);
-    moveAndClick(121, 100);
+    releaseAt(121, 100);
     await waitForRelease();
 
     assert.deepStrictEqual(pinnedWires(harness), ['0']);

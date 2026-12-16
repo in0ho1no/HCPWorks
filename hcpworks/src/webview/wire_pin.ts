@@ -57,9 +57,11 @@ export function createWirePin(
   let releasingWireIds: string[] = [];
   // 外すのを待っているタイマー
   let releaseTimer = 0;
-  // 続けて押したクリックの、1回目の前に固定していた線の番号
-  let pinnedBeforeClicks: string[] = [];
-  // ボタンを押してから離すまでの動き。ドラッグの終わりを見分けるために覚えておく
+  // 続けて押したクリックの1回目で固定を変える前に、固定していた線の番号。2回目以降のクリックで、ここへ戻す。
+  // 1回目が固定の操作にならなかったとき(チャートの領域に届かなかった、ドラッグの終わりだった)は null で、
+  // 戻すものが無いことを表す
+  let pinnedBeforeClicks: string[] | null = null;
+  // 主ボタンをチャートの領域で押してから離すまでの動き。ドラッグの終わりを見分けるために覚えておく
   let press: Press | null = null;
 
   /** 固定している線と、外すのを待っている線に、クラスを付ける */
@@ -107,8 +109,24 @@ export function createWirePin(
     }
   };
 
-  svgPane.addEventListener('mousedown', (event) => {
-    press = { clientX: event.clientX, clientY: event.clientY, dragged: false };
+  // ボタンを押したことは、文書全体で受ける。続けて押す並びは、チャートの領域の外から始まることがある
+  document.addEventListener('mousedown', (event) => {
+    // click を起こすのは主ボタンだけなので、ほかのボタンは見ない
+    if (event.button !== 0) { return; }
+
+    // 続けて押す並びの1回目(event.detail は、ブラウザが数えた、続けて押した回数)。
+    // 前の並びで覚えた固定は、ここで捨てる。回数は位置と時間で数えられ、どの要素を押したかは関係しないはずなので
+    // (実機では確かめていない)、1回目の click がチャートの領域に届かないまま(領域の外をクリックした、
+    // 領域の中で押して外で離した)、2回目だけが領域に届くことがある。
+    // 捨てずにおくと、そのときに、関係の無い昔の固定へ戻してしまう
+    if (event.detail <= 1) {
+      pinnedBeforeClicks = null;
+    }
+
+    // チャートの領域で押したときだけ、押した位置を覚える
+    press = svgPane.contains(event.target as Node | null)
+      ? { clientX: event.clientX, clientY: event.clientY, dragged: false }
+      : null;
   });
 
   // 押している間の動きは、文書全体で受ける。ドラッグは、チャートの領域の外へ出てから戻ってくることがある
@@ -121,17 +139,21 @@ export function createWirePin(
     const dragged = press !== null && press.dragged;
     press = null;
 
-    // 続けて押した2回目以降のクリック(event.detail は、ブラウザが数えた、続けて押した回数)。
-    // ダブルクリックでは固定を変えないので、1回目のクリックで変えた分を、その前の状態へ戻す。
+    // 続けて押した2回目以降のクリック。ダブルクリックでは固定を変えないので、固定の操作としては扱わない。
+    // 1回目のクリックで固定を変えていたら、その前の状態へ戻す。
     // 前の線が外れた後に届いた2回目でも戻す。そのときは、いったん細くなった線が太く戻る
     if (event.detail >= 2) {
-      restorePin(pinnedBeforeClicks);
+      if (pinnedBeforeClicks !== null) {
+        restorePin(pinnedBeforeClicks);
+      }
       return;
     }
-    pinnedBeforeClicks = pinnedWireIds;
 
     // ドラッグの終わりは、クリックとして扱わない
     if (dragged) { return; }
+
+    // ここからが固定の操作。2回目のクリックが続いたときに戻せるよう、変える前の固定を覚える
+    pinnedBeforeClicks = pinnedWireIds;
 
     // 固定中の線をもう一度クリックしたときと、何も固定していないときに線以外の場所をクリックしたときは、
     // 同じ組になるので何もしない
