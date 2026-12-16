@@ -1,4 +1,4 @@
-# CLAUDE.md
+# AGENTS.md
 
 ## 共通ルール
 
