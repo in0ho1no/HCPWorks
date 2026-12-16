@@ -1,5 +1,41 @@
 #!/bin/sh
 
+# どこから実行しても同じ結果になるよう、リポジトリのルートへ移動してから設定する。
+script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo_root=$(git -C "$script_dir" rev-parse --show-toplevel 2>/dev/null)
+if [ -z "$repo_root" ]; then
+  echo "[エラー] このスクリプトの親ディレクトリが Git リポジトリではないため、セットアップを中止します。" >&2
+  exit 1
+fi
+cd "$repo_root" || exit 1
+
+has_error=0
+
+# 設定を1つ書き込み、成否を表示する。
+apply() {
+  key="$1"
+  value="$2"
+  if git config --local "$key" "$value"; then
+    echo "[設定] $key = $value"
+  else
+    echo "[失敗] $key" >&2
+    has_error=1
+  fi
+}
+
+# 設定を1つ削除し、成否を表示する。もともと未設定の場合（終了コード5）は成功として扱う。
+remove() {
+  key="$1"
+  git config --local --unset-all "$key"
+  status=$?
+  if [ "$status" -eq 0 ] || [ "$status" -eq 5 ]; then
+    echo "[設定] $key (未設定に戻す)"
+  else
+    echo "[失敗] $key" >&2
+    has_error=1
+  fi
+}
+
 echo "============================================="
 echo " Git ローカル設定セットアップ"
 echo "============================================="
@@ -10,64 +46,62 @@ echo ""
 # 目的: コミットメッセージのテンプレートを設定する。
 # 概要: git commit時にエディタへテンプレを表示するため。
 # ---------------------------------------------------
-git config --local commit.template git-setup/COMMIT_TEMPLATE
-echo "[設定] コミットテンプレート"
+apply commit.template git-setup/COMMIT_TEMPLATE
 
 
 # ---------------------------------------------------
 # 目的: リポジトリ管理のGit hooksを有効化する。
 # 概要: commit-msgなどの共通フックを全員で共有するため。
+# 補足: フックの実行権限はGitで管理している。ここでは付けない。
 # ---------------------------------------------------
-git config --local core.hooksPath git-setup/hooks
-chmod +x git-setup/hooks/commit-msg 2>/dev/null || true
+apply core.hooksPath git-setup/hooks
 default_hooks_dir="$(git rev-parse --git-common-dir)/hooks"
-mkdir -p "$default_hooks_dir"
-cat > "$default_hooks_dir/SETUP_CREATED_core.hooksPath_changed.txt" <<'EOF'
+if mkdir -p "$default_hooks_dir" && cat > "$default_hooks_dir/SETUP_CREATED_core.hooksPath_changed.txt" <<'EOF'
 このリポジトリでは setup により core.hooksPath を git-setup/hooks に設定しています。
 標準の hooks ディレクトリ配下のフックは通常参照されません。
 フックを追加・変更する場合は git-setup/hooks を編集してください。
 EOF
-echo "[設定] core.hooksPath"
+then
+  :
+else
+  echo "[失敗] 標準の hooks ディレクトリへの案内ファイルの作成" >&2
+  has_error=1
+fi
 
 
 # ---------------------------------------------------
 # 目的: fetch時にリモートで削除済みのブランチをローカルからも削除する。
 # 概要: ブランチの扱いで混乱が生じるのを避けるため。
 # ---------------------------------------------------
-git config --local fetch.prune true
-echo "[設定] fetch.prune"
+apply fetch.prune true
 
 
 # ---------------------------------------------------
 # 目的: pull.rebaseの設定を削除してデフォルト状態に戻す。
 # 概要: pull.ff=onlyと組み合わせて、fast-forward以外のpullを抑止するため。
 # ---------------------------------------------------
-git config --local --unset pull.rebase
-echo "[設定] pull.rebase"
+remove pull.rebase
 
 
 # ---------------------------------------------------
 # 目的: git pull時にfast-forwardのみを許可する。
 # 概要: マージコミットの生成を防ぎ、履歴をシンプルに保つため。
 # ---------------------------------------------------
-git config --local pull.ff only
-echo "[設定] pull.ff"
+apply pull.ff only
 
 
 # ---------------------------------------------------
 # 目的: git merge時にfast-forwardを行わず、必ずマージコミットを作成する。
 # 概要: ブランチ単位の作業履歴を明確に残すため。
 # ---------------------------------------------------
-git config --local merge.ff false
-echo "[設定] merge.ff"
+apply merge.ff false
 
 
 # ---------------------------------------------------
 # 目的: 改行コードを自動変換しない。
 # 概要: .gitattributesにより厳密に制御しているため。
 # ---------------------------------------------------
-git config --local core.autocrlf false
-echo "[設定] core.autocrlf"
+apply core.autocrlf false
 
 
 # ---------------------------------------------------
@@ -75,11 +109,15 @@ echo "[設定] core.autocrlf"
 # 概要: CRLFからLFへの変換でファイルが破損するリスクを抑える。
 # 補足: 完全禁止は開発が止まりかねないのでtrueではなくwarnとする。
 # ---------------------------------------------------
-git config --local core.safecrlf warn
-echo [設定] core.safecrlf
+apply core.safecrlf warn
 
 
 echo ""
 echo "============================================="
+if [ "$has_error" -ne 0 ]; then
+  echo " セットアップに失敗した項目があります"
+  echo "============================================="
+  exit 1
+fi
 echo " セットアップが完了しました"
 echo "============================================="
