@@ -2,10 +2,12 @@
 
 All notable changes to the "hcpworks" extension will be documented in this file.
 
-## [Unreleased]
+## [0.1.6]
 
 Patch
 
+- vulnerability fix
+    - Updated dependencies (@azure/msal-node, diff, minimatch, glob, semver, etc.)
 - Fixed the preview and exported images showing the wrong module after saving a different file containing a module with the same name
 - Fixed clicking the "モジュールが存在しません。" notice in the module list opening an empty preview
     - The notice is now shown as a message of the module list view, not as an item in the list
