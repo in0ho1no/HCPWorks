@@ -55,6 +55,15 @@ export interface NearestPoints {
   vertical: NearestPoint | null;
 }
 
+/** チャートから集めた接続線(collectWirePieces の戻り値) */
+export interface CollectedWires {
+  /** 線分の一覧 */
+  wirePieces: WirePiece[];
+
+  /** 線の番号 → その線に属するグループ要素の配列 */
+  wireGroups: Map<string, Element[]>;
+}
+
 const wireClass = DiagramDefine.WIRE_CLASS;
 
 // 交差部を跨ぐ弧を折れ線にするときの分割数
@@ -67,7 +76,7 @@ const wireJumpArcDivisions = 12;
  * @param container - チャートのSVGを含む要素
  * @returns wirePieces: 線分の一覧 / wireGroups: 線の番号 → その線に属するグループ要素の配列
  */
-export function collectWirePieces(container: HTMLElement): { wirePieces: WirePiece[]; wireGroups: Map<string, Element[]> } {
+export function collectWirePieces(container: HTMLElement): CollectedWires {
   // 接続線を形作る線分の一覧(SVG座標)。座標はレンダラが属性へ書き出している。
   // 水平線・垂直線のほか、交差部を跨ぐ弧を折れ線にしたものを含む。
   // 弧の折れ線は、それが属する水平線と同じ「水平」の向きとして扱う。

@@ -1218,6 +1218,26 @@ function activeWires(harness: WebviewHarness): string[] {
   return [...wireIds].sort();
 }
 
+/** クリックで強調を固定している接続線の番号を昇順で返す */
+function pinnedWires(harness: WebviewHarness): string[] {
+  const wireIds = new Set<string>();
+  harness.window.document
+    .querySelectorAll(`.${SvgContent.WIRE_PINNED_CLASS}`)
+    .forEach((group) => wireIds.add(group.getAttribute('data-wire') ?? ''));
+  return [...wireIds].sort();
+}
+
+/**
+ * 指定のクライアント座標をクリックする
+ *
+ * @param count - 続けて押した回数。ダブルクリックの2回目なら 2(ブラウザが click の detail へ入れる値)
+ */
+function clickAt(harness: WebviewHarness, clientX: number, clientY: number, count = 1): void {
+  harness.element('svgPane').dispatchEvent(
+    new harness.window.MouseEvent('click', { clientX, clientY, detail: count, bubbles: true })
+  );
+}
+
 /** 処理側の水平線・垂直線・データ側の水平線からなる1本の接続線 */
 const SINGLE_WIRE: WireChart = {
   7: [[100, 50, 200, 50], [200, 50, 200, 150], [200, 150, 300, 150]],
@@ -2150,5 +2170,303 @@ suite('SvgContent - Webview runtime - wire hover with zoom and scroll', () => {
     harness.element('svgPane').dispatchEvent(new harness.window.MouseEvent('mouseleave'));
     movePointerOnChart(centerX, arcY);
     assert.deepStrictEqual(activeWires(harness), [crossedWire]);
+  });
+});
+
+/**
+ * 離れた位置を通る2本の接続線
+ *
+ * 線0は y=50、線1は y=150 を通る。その間(y=100)には、どの線も届かない
+ */
+const SEPARATE_WIRES: WireChart = {
+  0: [[100, 50, 200, 50]],
+  1: [[100, 150, 200, 150]],
+};
+
+suite('SvgContent - Webview runtime - wire pin', () => {
+  let harness: WebviewHarness;
+
+  teardown(() => harness.dispose());
+
+  /** ポインタを動かしてから、その位置をクリックする(実ブラウザでは、クリックの前に同じ位置の mousemove が届く) */
+  function moveAndClick(clientX: number, clientY: number, count = 1): void {
+    movePointer(harness, clientX, clientY);
+    clickAt(harness, clientX, clientY, count);
+  }
+
+  /** 指定のクライアント座標でボタンを押す(離すのは、その後の click が表す) */
+  function pressAt(clientX: number, clientY: number): void {
+    harness.element('svgPane').dispatchEvent(
+      new harness.window.MouseEvent('mousedown', { clientX, clientY, bubbles: true })
+    );
+  }
+
+  /** ポインタをチャートの領域の外へ出す */
+  function leaveChart(): void {
+    harness.element('svgPane').dispatchEvent(new harness.window.MouseEvent('mouseleave'));
+  }
+
+  /** ダブルクリックの最後に届く dblclick を発生させる(ズームがリセットされる) */
+  function finishDoubleClick(): void {
+    harness.element('svgContainer').dispatchEvent(new harness.window.MouseEvent('dblclick', { bubbles: true }));
+  }
+
+  /**
+   * 前の固定が外れるまで待つ
+   *
+   * 外すまでの待ち時間は定数で変えられる。今は 0 だが、外すのはタイマーを通すので、0 でも待つ必要がある。
+   */
+  function waitForRelease(): Promise<void> {
+    return new Promise<void>((resolve) => {
+      harness.window.setTimeout(resolve, SvgContent.WIRE_PIN_RELEASE_DELAY_MS + 20);
+    });
+  }
+
+  test('should keep the clicked wire marked after the pointer leaves', () => {
+    harness = createWebview({ svg: wireChart(SINGLE_WIRE) });
+
+    // 水平線から1ピクセル外れた位置。ホバーと同じく、線の真上でなくても拾えること
+    moveAndClick(150, 51);
+    leaveChart();
+
+    assert.deepStrictEqual(activeWires(harness), [], 'the hover highlight should be gone');
+    const pinned = harness.window.document.querySelectorAll(`.${SvgContent.WIRE_PINNED_CLASS}`);
+    assert.strictEqual(pinned.length, 3, 'the vertical and both horizontal segments should stay marked');
+    assert.deepStrictEqual(pinnedWires(harness), ['7']);
+  });
+
+  test('should pin all the wires that are highlighted together', () => {
+    // 線1の水平線は、線0の水平線の x=100..160 に重なって描かれる
+    harness = createWebview({
+      svg: wireChart({ 0: [[100, 50, 200, 50]], 1: [[100, 50, 160, 50], [160, 50, 160, 120]] }),
+    });
+
+    moveAndClick(130, 51);
+    leaveChart();
+
+    assert.deepStrictEqual(pinnedWires(harness), ['0', '1']);
+  });
+
+  test('should pin the wire that the hover is highlighting rather than the nearest one', () => {
+    // 水平線(0)を垂直線(1)が x=150 で横切る
+    harness = createWebview({ svg: wireChart({ 0: [[100, 50, 200, 50]], 1: [[150, 20, 150, 120]] }) });
+
+    // 水平線を少し外れたままなぞり、交差の位置でクリックする。そこでは垂直線の方が近いが、
+    // 強調されているのは、なぞってきた水平線である。見えている強調と同じ線が固定されること
+    movePointer(harness, 120, 52);
+    moveAndClick(150, 52);
+
+    assert.deepStrictEqual(activeWires(harness), ['0']);
+    assert.deepStrictEqual(pinnedWires(harness), ['0']);
+  });
+
+  test('should pin the wire at the clicked position even if the pointer has not been moved there', () => {
+    harness = createWebview({ svg: wireChart(SEPARATE_WIRES) });
+
+    // 描き直された直後に、マウスを動かさずにクリックした場合。ポインタの位置は、まだ届いていない
+    clickAt(harness, 150, 51);
+
+    assert.deepStrictEqual(activeWires(harness), ['0'], 'the click should tell where the pointer is');
+    assert.deepStrictEqual(pinnedWires(harness), ['0']);
+  });
+
+  test('should highlight another wire under the pointer while a wire is pinned', () => {
+    harness = createWebview({ svg: wireChart(SEPARATE_WIRES) });
+    moveAndClick(150, 50);
+
+    movePointer(harness, 150, 150);
+
+    assert.deepStrictEqual(activeWires(harness), ['1']);
+    assert.deepStrictEqual(pinnedWires(harness), ['0']);
+  });
+
+  test('should move the pin to another wire clicked', async () => {
+    harness = createWebview({ svg: wireChart(SEPARATE_WIRES) });
+    moveAndClick(150, 50);
+
+    moveAndClick(150, 150);
+
+    // 新しい線は、前の線が外れるのを待たずに固定される
+    assert.ok(pinnedWires(harness).includes('1'), `the clicked wire should be pinned at once: ${pinnedWires(harness)}`);
+    await waitForRelease();
+    assert.deepStrictEqual(pinnedWires(harness), ['1']);
+  });
+
+  test('should release the pin when a place without wires is clicked', async () => {
+    harness = createWebview({ svg: wireChart(SEPARATE_WIRES) });
+    moveAndClick(150, 50);
+
+    moveAndClick(150, 100);
+    await waitForRelease();
+
+    assert.deepStrictEqual(pinnedWires(harness), []);
+  });
+
+  test('should keep the pin when the pinned wire is clicked again', async () => {
+    harness = createWebview({ svg: wireChart(SEPARATE_WIRES) });
+    moveAndClick(150, 50);
+
+    moveAndClick(160, 50);
+    await waitForRelease();
+
+    assert.deepStrictEqual(pinnedWires(harness), ['0']);
+  });
+
+  // ダブルクリック(ズームのリセット)では固定を変えない。
+  // 1回目のクリックは、線以外の場所なら「固定をやめる」、別の線の上なら「固定を移す」として、いったん反映される。
+  // 2回目のクリックで、1回目の前の状態へ戻ること。
+  // 組ごとに test を分けるのは、teardown の後始末と実行時エラーの確認を、すべての Webview に掛けるため
+  for (const { place, clientY, afterFirstClick } of [
+    { place: 'a place without wires', clientY: 100, afterFirstClick: [] },
+    { place: 'another wire', clientY: 150, afterFirstClick: ['1'] },
+  ]) {
+    test(`should not change the pin by a double click on ${place}`, async () => {
+      harness = createWebview({ svg: wireChart(SEPARATE_WIRES) });
+      moveAndClick(150, 50);
+
+      moveAndClick(150, clientY);
+      await waitForRelease();
+      assert.deepStrictEqual(pinnedWires(harness), afterFirstClick, 'the first click should take effect');
+      clickAt(harness, 150, clientY, 2);
+      finishDoubleClick();
+      assert.deepStrictEqual(pinnedWires(harness), ['0']);
+
+      // さらに続けて押しても、変わらないこと
+      clickAt(harness, 150, clientY, 3);
+      await waitForRelease();
+      assert.deepStrictEqual(pinnedWires(harness), ['0']);
+    });
+  }
+
+  test('should not pin a wire by a double click on it', async () => {
+    harness = createWebview({ svg: wireChart(SEPARATE_WIRES) });
+
+    // 2回目のクリックが、前の固定が外れるのを待たずに届いた場合。
+    // 外すまでの待ち時間を延ばしたときは、この順になる
+    moveAndClick(150, 50);
+    clickAt(harness, 150, 50, 2);
+    finishDoubleClick();
+    await waitForRelease();
+
+    assert.deepStrictEqual(pinnedWires(harness), []);
+  });
+
+  test('should take a press and a release within the drag distance as a click', () => {
+    harness = createWebview({ svg: wireChart(SEPARATE_WIRES) });
+
+    // 押してから離すまでに、手ぶれで少し動いた場合
+    pressAt(150, 50);
+    moveAndClick(150 + SvgContent.WIRE_PIN_DRAG_DISTANCE_PX, 50);
+
+    assert.deepStrictEqual(pinnedWires(harness), ['0']);
+  });
+
+  test('should not pin a wire when a drag ends on it', () => {
+    harness = createWebview({ svg: wireChart(SEPARATE_WIRES) });
+
+    // 文字の範囲選択など。ブラウザは、ドラッグを終えて離した位置にも click を届ける
+    pressAt(150, 50);
+    moveAndClick(150 + SvgContent.WIRE_PIN_DRAG_DISTANCE_PX + 1, 50);
+
+    assert.deepStrictEqual(activeWires(harness), ['0']);
+    assert.deepStrictEqual(pinnedWires(harness), []);
+  });
+
+  test('should keep the pin when a drag ends on a place without wires', async () => {
+    harness = createWebview({ svg: wireChart(SEPARATE_WIRES) });
+    moveAndClick(150, 50);
+
+    pressAt(120, 100);
+    moveAndClick(180, 100);
+    await waitForRelease();
+
+    assert.deepStrictEqual(pinnedWires(harness), ['0']);
+  });
+
+  test('should not take a drag that comes back near where it started as a click', async () => {
+    harness = createWebview({ svg: wireChart(SEPARATE_WIRES) });
+    moveAndClick(150, 50);
+
+    // 文字を範囲選択してから、押した位置の近くまで戻して離した場合。
+    // 押した位置と離した位置は近いが、その間に大きく動いている
+    pressAt(120, 100);
+    movePointer(harness, 180, 100);
+    moveAndClick(121, 100);
+    await waitForRelease();
+
+    assert.deepStrictEqual(pinnedWires(harness), ['0']);
+  });
+
+  test('should keep the pin while the view is zoomed, scrolled and reset', () => {
+    harness = createWebview({ svg: wireChart(SEPARATE_WIRES) });
+    moveAndClick(150, 50);
+    leaveChart();
+
+    // 固定を変えるのはクリックだけ。表示を動かす操作では変わらないこと
+    zoom(harness, 3, 'in');
+    harness.element('svgPane').dispatchEvent(new harness.window.Event('scroll'));
+    assert.deepStrictEqual(pinnedWires(harness), ['0']);
+
+    harness.element('resetViewButton').dispatchEvent(new harness.window.MouseEvent('click', { bubbles: true }));
+    harness.send({ command: 'resetView' });
+    assert.deepStrictEqual(pinnedWires(harness), ['0']);
+  });
+
+  test('should export the chart as given while a wire is pinned', async () => {
+    harness = createWebview({ svg: wireChart(SEPARATE_WIRES) });
+    stubRasterization(harness, { width: 400, height: 300 });
+    moveAndClick(150, 50);
+    leaveChart();
+
+    // 画像にしたSVGが渡したものと同じであること(固定の見た目が写らないこと)は、後始末が確かめる
+    harness.send({ command: 'exportImage', format: 'png', requestId: 'r1' });
+    await harness.settle();
+
+    assert.deepStrictEqual(pinnedWires(harness), ['0']);
+    assert.deepStrictEqual(plain(harness.posted), [
+      { command: 'exportImageResult', requestId: 'r1', dataUrl: 'data:image/png;base64,AAAA' },
+    ]);
+  });
+
+  // 固定した線は、ホバーの判定に影響しない。
+  //
+  // ホバーの判定は、基準の線が範囲から外れると、一緒に強調していた線へ基準を引き継ぐ。
+  // 固定した線がその相手に混ざると、ポインタがなぞっていない線へ基準が移る。
+  // 横切る線を固定してから、wire hover の「should hand over to the turning wire when the pointer skips
+  // out of reach of the straight wire」と同じ経路をなぞり、固定が無いときと同じ結果になることを確かめる。
+  // 着く位置 (161, 56) では、固定した線の弧(頂点は (160, 56))の方が、曲がる線の垂直線(1離れている)より近い。
+  // 引き継ぎが起きるのは、基準が真っ直ぐ進む線になる並びである。曲がる線が基準になる並びでは起きないが、
+  // 並びによらず同じ結果になることを確かめるために含める
+  for (const { order, chart, straight, turning } of CROSSED_BRANCH_CASES) {
+    test(`should not hand over the traced wire to a pinned wire (${order})`, () => {
+      const shared = [straight, turning].sort();
+      const crossing = Object.keys(chart).find((wireId) => wireId !== straight && wireId !== turning);
+      harness = createWebview({ svg: wireChart(chart) });
+
+      // 横切る線を、ほかの線から離れた直線部分で固定する
+      moveAndClick(120, 60);
+      leaveChart();
+      assert.deepStrictEqual(pinnedWires(harness), [crossing]);
+
+      movePointer(harness, 170, 50);
+      movePointer(harness, 161, 50);
+      movePointer(harness, 161, 54);
+      assert.deepStrictEqual(activeWires(harness), shared, 'before the skip');
+
+      for (const clientY of [56, 58, 60, 62, 66, 100]) {
+        movePointer(harness, 161, clientY);
+        assert.deepStrictEqual(activeWires(harness), [turning], `at y=${clientY}`);
+      }
+      assert.deepStrictEqual(pinnedWires(harness), [crossing]);
+    });
+  }
+
+  test('should do nothing for a chart without wires', () => {
+    harness = createWebview();
+
+    clickAt(harness, 5, 5);
+
+    harness.assertNoErrors();
+    assert.deepStrictEqual(pinnedWires(harness), []);
   });
 });
