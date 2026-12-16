@@ -21,6 +21,10 @@ Patch
     - The wire nearest to the pointer is picked, so there is no need to point exactly at a 1-pixel line
     - The traced wire stays highlighted while the pointer crosses other wires; wires drawn on top of each other along the same line are highlighted together
     - Exported and copied images are not affected
+- Clicking a wire line in the preview now keeps it highlighted after the pointer leaves
+    - Clicking another wire moves the highlight to it, and clicking a place without wires clears it
+    - Other wires are still highlighted on hover, and double-clicking (zoom reset) does not change the kept highlight
+    - The kept highlight is cleared when the content of the preview changes; exported and copied images are not affected
 
 ## [0.1.5]
 

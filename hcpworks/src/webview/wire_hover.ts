@@ -1,8 +1,9 @@
 import { WebviewDefine } from './webview_define';
 import { PreviewElements } from './webview_types';
 import {
-  collectWirePieces, drawnPointOf, nearerOf, nearestPointsByWire, pointOf, straightPointOf, NearestPoint, NearestPoints,
+  drawnPointOf, nearerOf, nearestPointsByWire, pointOf, straightPointOf, CollectedWires, NearestPoint, NearestPoints,
 } from './wire_geometry';
+import { createWireMarker } from './wire_marker';
 
 // 接続線のホバー強調
 //
@@ -25,35 +26,60 @@ interface PrimaryWire {
 /** 線の番号 → その線の向き別の最近点(nearestPointsByWire の戻り値) */
 type NearestByWire = Map<string, NearestPoints>;
 
+/** ホバー強調が、ほかの部品へ渡す操作 */
+export interface WireHover {
+  /**
+   * 直近のポインタ位置に基づいて強調をやり直す
+   *
+   * ポインタが動かないまま図が動いたとき(ズーム・表領域の高さの変更など)に呼ぶ。
+   */
+  update(): void;
+
+  /**
+   * ポインタがその位置にあるものとして、ホバーで強調している線の番号を返す
+   *
+   * クリックした位置の線を知るために使う。
+   */
+  wiresAt(clientX: number, clientY: number): string[];
+}
+
 /**
  * 接続線のホバー強調を用意する
  *
- * 強調の状態(基準の線・強調中の線・直近のポインタ位置)は、この中だけで持つ。
+ * 強調の状態(基準の線・ホバーで強調している線・直近のポインタ位置)は、この中だけで持つ。
  * 倍率は表示状態が持つため、必要なときに getScale で受け取る。
+ * クリックでの固定(wire_pin.ts)は、ここの判定の結果を wiresAt で読むだけで、ここの状態には書き込まない。
  *
  * @param elements - プレビューの要素(container・svgPane)
  * @param getScale - 現在の倍率を返す関数
- * @returns update: 直近のポインタ位置に基づいて強調をやり直す関数。
- *   ポインタが動かないまま図が動いたとき(ズーム・表領域の高さの変更など)に呼ぶ
+ * @param wires - チャートから集めた接続線
  */
 export function createWireHover(
   elements: Pick<PreviewElements, 'container' | 'svgPane'>,
-  getScale: () => number
-): { update: () => void } {
+  getScale: () => number,
+  wires: CollectedWires
+): WireHover {
   const { container, svgPane } = elements;
 
   const chartSvg = container.querySelector('svg');
 
-  const { wirePieces, wireGroups } = collectWirePieces(container);
+  const { wirePieces, wireGroups } = wires;
+
+  // ホバー強調のクラスの付け外し。どの線にクラスを付けているかは marker が持つ
+  const marker = createWireMarker(wireGroups, wireActiveClass);
 
   // 強調の基準にしている線と、その線をなぞっている向き
   //
   // この下の関数にある「!」は、型では表せない次の前提を表している。
   // - なぞっている向き(tracedDirection の戻り値)が null でないとき、基準の線は必ずある
-  // - 基準の線と強調中の線は、線分を持つ線なので、nearestPointsByWire の結果に必ず入っている
+  // - 基準の線とホバーで強調している線は、線分を持つ線なので、nearestPointsByWire の結果に必ず入っている
   let primaryWire: PrimaryWire | null = null;
-  // 強調中の線の番号
-  let activeWireIds: string[] = [];
+  // ホバーで強調している線の番号(判定の結果)
+  //
+  // 基準の線が範囲から外れたときに、基準を引き継ぐ相手の候補でもある(handOverPrimaryWire)。
+  // ホバー以外の理由で強調する線(クリックで固定した線)を、ここへ混ぜないこと。
+  // 混ぜると、ポインタがなぞっていない線へ基準が移る
+  let hoveredWireIds: string[] = [];
   // 直近のポインタ位置(クライアント座標)
   // スクロールやズームではポインタが動かないまま図だけが動くため、再判定に使う
   let lastPointer: { clientX: number; clientY: number } | null = null;
@@ -98,7 +124,7 @@ export function createWireHover(
     // 型は注釈ではなく as で与えている。注釈にすると、下の forEach の中での代入をコンパイラが追えず、
     // forEach の後では「null のまま」と見なされて、follower の中身を読む行がエラーになる
     let follower = null as NearestPoint | null;
-    activeWireIds.forEach((wireId) => {
+    hoveredWireIds.forEach((wireId) => {
       const points = nearest.get(wireId)!;
       const point = nearerOf(pointOf(points, primaryWire!.horizontal), pointOf(points, !primaryWire!.horizontal));
       if (point !== null && point.distance <= tolerance
@@ -203,27 +229,15 @@ export function createWireHover(
     return best;
   };
 
-  /** 強調する線を入れ替える */
-  const setActiveWires = (wireIds: string[]): void => {
-    const unchanged = wireIds.length === activeWireIds.length
-      && wireIds.every((wireId, index) => wireId === activeWireIds[index]);
-    if (unchanged) { return; }
-
-    const toggle = (targetIds: string[], active: boolean): void => {
-      targetIds.forEach((wireId) => {
-        (wireGroups.get(wireId) || []).forEach((group) => {
-          group.classList.toggle(wireActiveClass, active);
-        });
-      });
-    };
-    toggle(activeWireIds, false);
-    toggle(wireIds, true);
-    activeWireIds = wireIds;
+  /** ホバーで強調する線を入れ替える */
+  const setHoveredWires = (wireIds: string[]): void => {
+    hoveredWireIds = wireIds;
+    marker.mark(wireIds);
   };
 
   const clearWireHover = (): void => {
     primaryWire = null;
-    setActiveWires([]);
+    setHoveredWires([]);
   };
 
   /** 直近のポインタ位置に基づいて、強調する接続線を更新する */
@@ -278,7 +292,23 @@ export function createWireHover(
         wireIds.push(wireId);
       }
     });
-    setActiveWires(wireIds);
+    setHoveredWires(wireIds);
+  };
+
+  /**
+   * ポインタがその位置にあるものとして、ホバーで強調している線の番号を返す
+   *
+   * 位置が直近のポインタ位置と同じなら、判定し直さない。クリックの前には同じ位置の mousemove が
+   * 届いているので、ふつうは判定の結果を読むだけになり、クリックがホバーの判定を増やすことはない。
+   * 判定し直すのは、ポインタの位置がまだ届いていないとき(再描画の直後に、マウスを動かさずに
+   * クリックしたときなど)で、そのときは mousemove が届いたのと同じ扱いにする。
+   */
+  const wiresAt = (clientX: number, clientY: number): string[] => {
+    if (!lastPointer || lastPointer.clientX !== clientX || lastPointer.clientY !== clientY) {
+      lastPointer = { clientX, clientY };
+      updateWireHover();
+    }
+    return [...hoveredWireIds];
   };
 
   if (chartSvg && wirePieces.length > 0) {
@@ -296,5 +326,5 @@ export function createWireHover(
     window.addEventListener('resize', updateWireHover);
   }
 
-  return { update: updateWireHover };
+  return { update: updateWireHover, wiresAt };
 }

@@ -18,6 +18,9 @@ export class SvgContent {
   public static readonly WIRE_HOVER_TOLERANCE_PX = WebviewDefine.WIRE_HOVER_TOLERANCE_PX;
   public static readonly WIRE_HOVER_MIN_TOLERANCE = WebviewDefine.WIRE_HOVER_MIN_TOLERANCE;
   public static readonly WIRE_HOVER_ON_LINE_PX = WebviewDefine.WIRE_HOVER_ON_LINE_PX;
+  public static readonly WIRE_PINNED_CLASS = WebviewDefine.WIRE_PINNED_CLASS;
+  public static readonly WIRE_PIN_RELEASE_DELAY_MS = WebviewDefine.WIRE_PIN_RELEASE_DELAY_MS;
+  public static readonly WIRE_PIN_DRAG_DISTANCE_PX = WebviewDefine.WIRE_PIN_DRAG_DISTANCE_PX;
 
   private _name: string;
   private _sourcePath: string;
@@ -245,7 +248,7 @@ export class SvgContent {
   /**
    * プレビューのスタイルシート(`<style>` の中身)を取得する
    *
-   * 中身は固定で、モジュールによって変わらない。埋め込んでいる値は、ホバー強調のクラス名と、
+   * 中身は固定で、モジュールによって変わらない。埋め込んでいる値は、接続線の強調のクラス名(ホバーと固定)と、
    * 表の装飾の背景色(図の装飾と同じ色)だけである。
    * 行頭の字下げは、埋め込み先(getHtmlWrappedSvg の `<style>`)に合わせてある。
    *
@@ -361,12 +364,15 @@ export class SvgContent {
             display: block;
           }
 
-          /* 接続線のホバー強調
+          /* 接続線の強調(ホバーと、クリックでの固定)
              エクスポートは #svgContainer 内のSVGだけを直列化して画像化するため、
              ここのスタイルは出力画像へ反映されない。
-             太さや端の形を変えるときは WIRE_HOVER_MIN_TOLERANCE も見直すこと */
+             太さや端の形を変えるときは WIRE_HOVER_MIN_TOLERANCE も見直すこと。
+             固定はホバーと同じ見た目にしている。クラスは別なので、見分けたくなったらここを分ければよい */
           .${SvgContent.WIRE_ACTIVE_CLASS} line,
-          .${SvgContent.WIRE_ACTIVE_CLASS} path {
+          .${SvgContent.WIRE_ACTIVE_CLASS} path,
+          .${SvgContent.WIRE_PINNED_CLASS} line,
+          .${SvgContent.WIRE_PINNED_CLASS} path {
             stroke-width: 3;
             stroke-linecap: square;
           }

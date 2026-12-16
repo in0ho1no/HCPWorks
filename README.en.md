@@ -18,7 +18,7 @@ You can list modules, preview HCP charts side by side, and export them as images
 - Export charts as PNG, SVG, WebP, or JPEG
 - Copy the chart to the clipboard
 - Remember the view state (zoom, scroll position, table pane height) per module while the preview stays open
-- Highlight the wire line under the mouse pointer
+- Highlight the wire line under the mouse pointer (click to keep it highlighted)
 - Change the preview level
 - Use syntax highlighting, folding, file icons, and bracket completion
 
@@ -33,6 +33,7 @@ You can list modules, preview HCP charts side by side, and export them as images
 1. To change the rendered level, use HCP Preview Level.
 1. Zoom the preview with Ctrl + wheel. If you lose track of where you are while zoomed in, use Reset View in the toolbar at the top of the preview (or double-click the chart) to return to the original view.
 1. Hover over a wire line between the process and data sections to thicken that wire from end to end, so you can follow which process connects to which data even in a crowded chart. Wires drawn on top of each other along the same line are thickened together. The highlight does not appear in exported or copied images.
+1. Click a wire line to keep it highlighted after the pointer leaves. Clicking another wire moves the highlight to that wire, and clicking a place without wires clears it. While a wire is kept highlighted, other wires are still thickened on hover. Double-clicking (which resets the zoom) does not change it. However, when you double-click somewhere other than the kept wire, that wire becomes thin for a moment and then thick again, because the first click takes effect before the second click undoes it. This happens whether or not the chart is zoomed. The kept highlight is cleared when the content of the preview changes, for example when you save an edit or switch to another module. It does not appear in exported or copied images.
 1. To paste the chart into another application, use Copy Image in the toolbar to copy it to the clipboard as a PNG.
 1. The zoom, the scroll position, and the table pane height are remembered per module **while the preview panel stays open**. The 20 most recently viewed modules are kept, so switching back to one of them restores its view. Closing the preview panel discards the state, and the next preview starts from the default view.
 

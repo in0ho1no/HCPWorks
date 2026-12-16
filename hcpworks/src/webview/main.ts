@@ -9,7 +9,9 @@ import { setupSplitter } from './splitter';
 import { createToast } from './toast';
 import { createViewState } from './view_state';
 import { PreviewElements, VsCodeApi } from './webview_types';
+import { collectWirePieces } from './wire_geometry';
 import { createWireHover } from './wire_hover';
+import { createWirePin } from './wire_pin';
 import { createZoom } from './zoom';
 
 // VS Code が Webview に用意する関数。型定義のパッケージは入れず、使う分だけ宣言する
@@ -57,9 +59,15 @@ const elements: PreviewElements = {
 // 倍率とテーブルペインの高さは view が持つ。ほかの部品は view を通して読み書きする
 const view = createViewState(vscode, elements, stateKey);
 
+// 接続線は、ホバー強調とクリックでの固定の両方が使う。ここで1回だけ集めて、両方へ渡す
+const wires = collectWirePieces(elements.container);
+
 // ホバーの判定は倍率を使う。ポインタが動かないまま図が動く操作(ズーム・リセット・表領域の高さの変更)の
 // 後は、hover.update で判定し直す
-const hover = createWireHover(elements, () => view.getScale());
+const hover = createWireHover(elements, () => view.getScale(), wires);
+
+// クリックした線は、ホバーの判定の結果から決める。固定の側からホバーへは何も伝えない
+createWirePin(elements.svgPane, wires.wireGroups, hover.wiresAt);
 
 const showToast = createToast(document.getElementById('previewToast')!);
 const { resetView } = createZoom(elements, view, { onChange: hover.update });
