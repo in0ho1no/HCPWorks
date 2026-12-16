@@ -1,0 +1,58 @@
+name: 機能要望
+description: 新しい機能や、動きの変更を提案します
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ご提案ありがとうございます。利用者から見える動きが変わらない作業(リファクタ、ドキュメント、CI など)は「作業」で起票してください。
+
+  - type: textarea
+    id: background
+    attributes:
+      label: 背景・困っていること
+      description: どんな場面で、何に困っているかを記述してください。
+      placeholder: 例) 分岐の多いモジュールで、図が横に広がって読みにくい
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 提案する内容
+      description: どうなってほしいかを記述してください。
+    validations:
+      required: true
+
+  - type: textarea
+    id: example
+    attributes:
+      label: 記述例・表示のイメージ
+      description: .hcp の記述例や、期待する図のイメージがあれば貼り付けてください。画像はドラッグ&ドロップで添付できます。
+    validations:
+      required: false
+
+  - type: dropdown
+    id: compatibility
+    attributes:
+      label: 既存の .hcp への影響
+      description: 今ある .hcp の書き方や、図の見え方が変わるかどうかを選んでください。
+      options:
+        - 変わらない
+        - 変わる
+        - わからない
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 確認事項
+      options:
+        - label: 既存のIssueを検索し、重複がないことを確認しました
+          required: true
+        - label: トークン・パスワード等の機密情報を含む場合は伏字化しました
+          required: true
+        - label: 貼り付けた .hcp や画像に、公開できない情報が含まれていないことを確認しました
+          required: true
