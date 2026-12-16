@@ -120,10 +120,18 @@ interface WebviewHarness {
   assertNoErrors(): void;
 
   /**
+   * スクリプトが画像の元として Image へ渡した内容を調べる
+   *
+   * 渡したSVGと(クラスを除いて)違っていたら、後始末のときに報告する。
+   * ラスタライズの差し替え(stubRasterization)が、src を受け取るたびに呼ぶ。
+   */
+  checkImageSource(source: string): void;
+
+  /**
    * 後始末する
    *
-   * その前に、スクリプトが例外を投げていないことと、
-   * SVGへ書き込んだのがクラスだけであることを確認する。
+   * その前に、スクリプトが例外を投げていないことと、SVGへ書き込んだのがクラスだけであること、
+   * 画像にしたSVGが渡したものと同じであることを確認する。
    */
   dispose(): void;
 }
@@ -204,16 +212,61 @@ function createWebview(
   };
   const svgObserver = new window.MutationObserver(collectSvgChanges);
   const svg = window.document.querySelector('#svgContainer svg');
+
+  /** 文字列のSVGを読み直して、クラスを除いた文字列にする。SVGとして読めなければ undefined */
+  const markupOfSvgText = (svgText: string): string | undefined => {
+    const holder = window.document.createElement('div');
+    holder.innerHTML = svgText;
+    const parsed = holder.querySelector('svg');
+    return parsed ? svgMarkupWithoutClasses(parsed) : undefined;
+  };
+
+  // 渡したSVGの、クラスを除いた文字列。表示中のSVGと比べるために覚えておく
+  let givenMarkup: string | undefined;
+
+  // 渡したSVGを、スクリプトと同じ方法で文字列にしてから読み直したもの。画像にするSVGと比べるために覚えておく
+  let givenImageMarkup: string | undefined;
   if (svg) {
     // 読み込み時の書き込みは、見張り始める前に済んでいる。渡したSVGと比べて確かめる
     const given = window.document.createElement('div');
     given.innerHTML = svgSource;
     const givenSvg = given.querySelector('svg');
-    if (!givenSvg || svgMarkupWithoutClasses(svg) !== svgMarkupWithoutClasses(givenSvg)) {
+    givenMarkup = givenSvg ? svgMarkupWithoutClasses(givenSvg) : undefined;
+    givenImageMarkup = givenSvg
+      ? markupOfSvgText(new window.XMLSerializer().serializeToString(givenSvg))
+      : undefined;
+    if (svgMarkupWithoutClasses(svg) !== givenMarkup) {
       svgChanges.push('changed while loading');
     }
     svgObserver.observe(svg, { attributes: true, childList: true, characterData: true, subtree: true });
   }
+
+  // SVGを丸ごと差し替えると、見張っている要素の外で起きるので、書き込みの記録には残らない。
+  // 後始末のときに表示中のSVGを渡したSVGと比べて、差し替えによる書き換えも拾う。
+  // SVGが無くなっただけのときは拾わない(図が無い場合のテストは、SVGを取り除いて状況を作る)。
+  // 差し替えた後に元へ戻す操作は、ここでは拾えない。下の checkImageSource が拾う
+  const collectSvgReplacement = (): void => {
+    const shown = window.document.querySelector('#svgContainer svg');
+    if (svg && shown && shown !== svg && svgMarkupWithoutClasses(shown) !== givenMarkup) {
+      svgChanges.push('replaced with a different svg');
+    }
+  };
+
+  // 画像になるのは、スクリプトが Image へ渡したSVGである。表示中のSVGを見張るだけでは、
+  // 差し替えて画像にしてから元へ戻す書き方や、画面に出さない複製を画像にする書き方を拾えない。
+  // 渡された内容そのものを、渡したSVGと比べる
+  const checkImageSource = (source: string): void => {
+    const prefix = 'data:image/svg+xml;charset=utf-8,';
+    if (!source.startsWith(prefix)) {
+      // 読めない形式を黙って通すと、検査が外れたことに気付けない
+      svgChanges.push('image source is not a readable svg');
+      return;
+    }
+    const imageMarkup = markupOfSvgText(decodeURIComponent(source.slice(prefix.length)));
+    if (imageMarkup === undefined || imageMarkup !== givenImageMarkup) {
+      svgChanges.push('made an image from a different svg');
+    }
+  };
 
   return {
     window,
@@ -243,11 +296,13 @@ function createWebview(
       return found as Element;
     },
     assertNoErrors,
+    checkImageSource,
     dispose: () => {
       // 例外を検出した場合でも requestAnimationFrame のループは止める
       try {
         assertNoErrors();
         collectSvgChanges(svgObserver.takeRecords());
+        collectSvgReplacement();
         assert.deepStrictEqual(svgChanges, [], 'webview script should change the svg by class only');
       } finally {
         window.close();
@@ -359,7 +414,8 @@ function stubRasterization(
   (harness.window as unknown as Record<string, unknown>).Image = class {
     public onload: (() => void) | null = null;
     public onerror: (() => void) | null = null;
-    public set src(_value: string) {
+    public set src(value: string) {
+      harness.checkImageSource(value);
       harness.window.setTimeout(() => this.onload?.(), 0);
     }
   };
@@ -429,6 +485,33 @@ suite('SvgContent - Webview runtime - harness', () => {
     // ほかのテストは通ってしまう
     const harness = createWebview();
     harness.svgElement().setAttribute('data-written', '1');
+
+    assert.throws(() => harness.dispose(), /should change the svg by class only/);
+  });
+
+  test('should report an svg replaced as a whole with a different one', () => {
+    // 差し替えた後のSVGは、見張っている要素ではないので、書き込みの記録には残らない
+    const harness = createWebview();
+    const replacement = harness.svgElement().cloneNode(true) as Element;
+    replacement.setAttribute('data-written', '1');
+    harness.svgElement().replaceWith(replacement);
+
+    assert.throws(() => harness.dispose(), /should change the svg by class only/);
+  });
+
+  test('should report an image made from a different svg even if the original is put back', async () => {
+    // 差し替えて画像にしてから元へ戻すと、後始末のときには元のSVGが表示されている。
+    // 表示中のSVGを見るだけでは分からないので、画像にしたSVGを比べる
+    const harness = createWebview();
+    const original = harness.svgElement();
+    const replacement = original.cloneNode(true) as Element;
+    replacement.setAttribute('data-written', '1');
+    original.replaceWith(replacement);
+    stubRasterization(harness, { width: 100, height: 50 });
+
+    harness.send({ command: 'exportImage', format: 'png', requestId: 'r1' });
+    await harness.settle();
+    replacement.replaceWith(original);
 
     assert.throws(() => harness.dispose(), /should change the svg by class only/);
   });

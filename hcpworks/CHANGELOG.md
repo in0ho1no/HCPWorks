@@ -6,6 +6,17 @@ All notable changes to the "hcpworks" extension will be documented in this file.
 
 Patch
 
+- Fixed the preview and exported images showing the wrong module after saving a different file containing a module with the same name
+- Fixed clicking the "モジュールが存在しません。" notice in the module list opening an empty preview
+    - The notice is now shown as a message of the module list view, not as an item in the list
+- The module list now follows the active editor even when its file cannot be read (for example, a file deleted from disk), and lists the modules again once the file is back
+- Fixed "Refresh Preview" doing nothing while the module list shows a different file from the previewed module
+    - It now rereads only the previewed module from its file and leaves the module list as it is
+- Clicking a module in the module list now draws its latest content in the file, even when the list has not caught up with a change made outside the editor
+    - If the module or the file is gone, a warning is shown and the preview is left as it is
+- Saving a file no longer switches the module list to that file unless the list is already showing it (for example, Save All, or an auto-save that finishes after moving to another editor)
+- The preview and the module list now follow changes written to the file outside the editor (for example, switching branches in Git), not only saves in the editor
+    - Unsaved edits still do not update them
 - Hovering over a wire line in the preview now thickens that wire from end to end
     - The wire nearest to the pointer is picked, so there is no need to point exactly at a 1-pixel line
     - The traced wire stays highlighted while the pointer crosses other wires; wires drawn on top of each other along the same line are highlighted together
