@@ -2,6 +2,13 @@
 
 All notable changes to the "hcpworks" extension will be documented in this file.
 
+## [Unreleased]
+
+Patch
+
+- Fixed saving the preview as PNG, WebP, or JPEG waiting 10 seconds and then failing with "Image export timed out." when the preview was redrawn during the save
+    - It now fails at once with a message asking to try again
+
 ## [0.1.6]
 
 Patch

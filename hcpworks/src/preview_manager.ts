@@ -55,6 +55,8 @@ export class PreviewManager {
    * プレビューを画像としてエクスポートする
    *
    * Webviewへエクスポート要求を送り、ラスタライズ結果のdata URLを受け取る。
+   * 応答を受け取る前に、要求を受け取ったページが無くなると(プレビューの差し替え、パネルを閉じる)、
+   * その場で失敗にする。
    *
    * @param format - エクスポート形式
    * @returns 画像のdata URL文字列を解決するPromise
@@ -112,7 +114,27 @@ export class PreviewManager {
     this.previewPanel.title = PreviewManager.buildTitle(svgContent);
 
     // HTMLコンテンツを更新
-    this.previewPanel.webview.html = svgContent.getHtmlWrappedSvg(script);
+    const html = svgContent.getHtmlWrappedSvg(script);
+    if (html !== this.previewPanel.webview.html) {
+      // ページが差し替わる。応答待ちの要求は、破棄されるページ宛てなので、応答はもう返らない。
+      // 同じHTMLの代入では失敗にしない。VS Code はページを読み込み直さず、応答が返るためである
+      this.rejectPendingExports('Preview was redrawn before export completed. Please try again.');
+    }
+    this.previewPanel.webview.html = html;
+  }
+
+  /**
+   * 応答待ちのエクスポート要求を、すべて失敗にする
+   *
+   * 要求を受け取ったページが無くなるときに呼ぶ。応答は返らないので、タイムアウトまで待たせない。
+   *
+   * @param reason - 失敗の理由(エラーメッセージ)
+   */
+  private rejectPendingExports(reason: string): void {
+    for (const pending of this.pendingExports.values()) {
+      pending.reject(new Error(reason));
+    }
+    this.pendingExports.clear();
   }
 
   /**
@@ -220,10 +242,7 @@ export class PreviewManager {
       this.previewPanel = undefined;
 
       // 応答待ちのエクスポート要求があればすべてrejectする
-      for (const pending of this.pendingExports.values()) {
-        pending.reject(new Error('Preview panel was closed before export completed.'));
-      }
-      this.pendingExports.clear();
+      this.rejectPendingExports('Preview panel was closed before export completed.');
     });
 
     return panel;
