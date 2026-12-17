@@ -2,7 +2,7 @@
   "name": "hcpworks",
   "displayName": "HCPWorks",
   "description": "Preview HCP charts (.hcp) and export them as PNG / SVG / WebP / JPEG images in VS Code.",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "engines": {
     "vscode": "^1.125.0"
   },
@@ -280,13 +280,20 @@
     "pretest": "npm run compile-tests && npm run compile && npm run lint",
     "lint": "eslint src",
     "test": "vscode-test",
-    "test:unit": "npm run compile-tests && mocha --ui tdd --require src/test/__mocks__/setup.js 'out/test/**/*.test.js'",
+    "test:unit": "npm run compile-tests && webpack --config-name webview && mocha --ui tdd --require src/test/__mocks__/setup.js 'out/test/**/*.test.js'",
     "prepare-readme": "cp ./README.md ../README.md",
     "prepare-readme-en": "cp ./README.en.md ../README.en.md",
     "package-ext": "vsce package --no-yarn"
   },
   "overrides": {
-    "serialize-javascript": ">=7.0.5"
+    "@azure/identity": {
+      "@azure/msal-node": "^7.1.0"
+    },
+    "mocha": {
+      "diff": "^8.0.3"
+    },
+    "minimatch": "^11.0.1",
+    "glob": "^14.0.2"
   },
   "devDependencies": {
     "@types/encoding-japanese": "^2.4.0",
@@ -294,20 +301,19 @@
     "@types/mocha": "^10.0.10",
     "@types/node": "26.x",
     "@types/vscode": "^1.125.0",
-    "@typescript-eslint/eslint-plugin": "^8.71.2",
+    "@typescript-eslint/eslint-plugin": "^8.75.0",
     "@typescript-eslint/parser": "^8.66.0",
-    "@vscode/test-cli": "^0.0.15",
+    "@vscode/test-cli": "^0.0.16",
     "@vscode/test-electron": "^3.1.0",
-    "@vscode/vsce": "^4.0.0",
-    "eslint": "^10.12.0",
-    "jsdom": "^30.1.3",
-    "mocha-junit-reporter": "^2.2.1",
+    "@vscode/vsce": "^4.1.1",
+    "eslint": "^10.16.0",
+    "jsdom": "^31.1.0",
     "ts-loader": "^9.6.2",
     "typescript": "^7.0.2",
-    "webpack": "^5.112.0",
-    "webpack-cli": "^7.2.3"
+    "webpack": "^5.113.0",
+    "webpack-cli": "^7.3.3"
   },
   "dependencies": {
-    "encoding-japanese": "^2.4.0"
+    "encoding-japanese": "^2.5.0"
   }
 }

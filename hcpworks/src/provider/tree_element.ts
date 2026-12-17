@@ -10,14 +10,15 @@ export class ModuleTreeElement {
 
   /**
    * ModuleTreeElementのインスタンスを作成する
+   *
+   * 持つのは、どのファイルのどのモジュールかだけである。モジュールの本文は持たない。
+   * プレビューは、クリックされたときに元ファイルから本文を読む。
    * @param {string} filePath - モジュールのフルパス
    * @param {string} name - モジュール名
-   * @param {string[]} content - モジュール要素に関連するコンテンツ
    */
   constructor(
     public filePath: string,
     public name: string,
-    public content: string[],
   ) {
     this._children = [];
   }

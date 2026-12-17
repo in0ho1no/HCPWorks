@@ -151,7 +151,7 @@ suite('SvgContent - Method - getHtmlWrappedSvg', () => {
   test('should include DOCTYPE declaration', () => {
     const content = new SvgContent();
     content.setSvgContent('<svg></svg>');
-    const html = content.getHtmlWrappedSvg();
+    const html = content.getHtmlWrappedSvg('');
     assert.ok(html.includes('<!DOCTYPE html>'), 'Should include DOCTYPE');
   });
 
@@ -159,87 +159,30 @@ suite('SvgContent - Method - getHtmlWrappedSvg', () => {
     const content = new SvgContent();
     const svgStr = '<svg xmlns="http://www.w3.org/2000/svg"><circle/></svg>';
     content.setSvgContent(svgStr);
-    const html = content.getHtmlWrappedSvg();
+    const html = content.getHtmlWrappedSvg('');
     assert.ok(html.includes(svgStr), 'HTML should contain the SVG string');
+  });
+
+  test('should embed the given script as it is', () => {
+    const content = new SvgContent();
+    // String.prototype.replace の置換先として渡すと、$& や $' が展開されて別の文字列になる
+    const script = "const marker = '$& $` $\\' $1 $$';";
+    const html = content.getHtmlWrappedSvg(script);
+    assert.ok(html.includes(script), 'HTML should contain the script without any expansion');
   });
 
   test('should include "HCP Preview" as page title', () => {
     const content = new SvgContent();
     content.setSvgContent('');
-    const html = content.getHtmlWrappedSvg();
+    const html = content.getHtmlWrappedSvg('');
     assert.ok(html.includes('HCP Preview'), 'HTML should include page title');
   });
 
   test('should include svg-container class', () => {
     const content = new SvgContent();
     content.setSvgContent('');
-    const html = content.getHtmlWrappedSvg();
+    const html = content.getHtmlWrappedSvg('');
     assert.ok(html.includes('svg-container'), 'HTML should include svg-container class');
-  });
-
-  test('should include wheel event listener for zoom', () => {
-    const content = new SvgContent();
-    content.setSvgContent('');
-    const html = content.getHtmlWrappedSvg();
-    assert.ok(html.includes('wheel'), 'HTML should include wheel event listener');
-  });
-
-  test('should include dblclick reset handler', () => {
-    const content = new SvgContent();
-    content.setSvgContent('');
-    const html = content.getHtmlWrappedSvg();
-    assert.ok(html.includes('dblclick'), 'HTML should include dblclick handler');
-  });
-
-  test('should handle the resetView request from the extension', () => {
-    const content = new SvgContent();
-    content.setSvgContent('');
-    const html = content.getHtmlWrappedSvg();
-
-    assert.ok(html.includes("message.command === 'resetView'"), 'HTML should handle the resetView command');
-    assert.ok(html.includes('const resetView ='), 'HTML should define the resetView handler');
-  });
-
-  test('should acquire the vscode api for messaging', () => {
-    const content = new SvgContent();
-    content.setSvgContent('');
-    const html = content.getHtmlWrappedSvg();
-    assert.ok(html.includes('acquireVsCodeApi()'), 'HTML should acquire the vscode api');
-  });
-
-  test('should include an exportImage message handler', () => {
-    const content = new SvgContent();
-    content.setSvgContent('');
-    const html = content.getHtmlWrappedSvg();
-    assert.ok(html.includes('exportImage'), 'HTML should handle exportImage requests');
-    assert.ok(html.includes('exportImageResult'), 'HTML should post back exportImageResult');
-  });
-
-  test('should rasterize the svg via canvas', () => {
-    const content = new SvgContent();
-    content.setSvgContent('');
-    const html = content.getHtmlWrappedSvg();
-    assert.ok(html.includes('createElement(\'canvas\')'), 'HTML should create a canvas for rasterization');
-    assert.ok(html.includes('toDataURL(mime)'), 'HTML should export the canvas using the requested mime type');
-  });
-
-  test('should clamp the rasterized size to MAX_EXPORT_PIXELS', () => {
-    const content = new SvgContent();
-    content.setSvgContent('');
-    const html = content.getHtmlWrappedSvg();
-
-    assert.ok(
-      html.includes(`const maxPixels = ${SvgContent.MAX_EXPORT_PIXELS};`),
-      'HTML should embed the export size limit'
-    );
-    assert.ok(
-      html.includes('Math.min(2, maxPixels / longerSide)'),
-      'HTML should reduce the scale so the longer side stays within the limit'
-    );
-    assert.ok(
-      html.includes('Math.round(width * scale)'),
-      'HTML should round the canvas size to match what canvas.width stores'
-    );
   });
 
   test('should compute a scale that keeps both sides within the limit', () => {
@@ -269,21 +212,12 @@ suite('SvgContent - Method - getHtmlWrappedSvg', () => {
     assert.strictEqual(calcScale(0, 0), 2);
   });
 
-  test('should map png, jpeg and webp formats to mime types', () => {
-    const content = new SvgContent();
-    content.setSvgContent('');
-    const html = content.getHtmlWrappedSvg();
-    assert.ok(html.includes('image/png'), 'HTML should support png');
-    assert.ok(html.includes('image/jpeg'), 'HTML should support jpeg');
-    assert.ok(html.includes('image/webp'), 'HTML should support webp');
-  });
-
   test('should reflect updated svg when called after setSvgContent', () => {
     const content = new SvgContent();
     content.setSvgContent('<svg>A</svg>');
-    const html1 = content.getHtmlWrappedSvg();
+    const html1 = content.getHtmlWrappedSvg('');
     content.setSvgContent('<svg>B</svg>');
-    const html2 = content.getHtmlWrappedSvg();
+    const html2 = content.getHtmlWrappedSvg('');
     assert.ok(html1.includes('<svg>A</svg>'));
     assert.ok(html2.includes('<svg>B</svg>'));
     assert.notStrictEqual(html1, html2);
@@ -291,7 +225,7 @@ suite('SvgContent - Method - getHtmlWrappedSvg', () => {
 
   test('should use empty string for svg when none set', () => {
     const content = new SvgContent();
-    const html = content.getHtmlWrappedSvg();
+    const html = content.getHtmlWrappedSvg('');
     assert.ok(typeof html === 'string', 'Should return a string even with empty svg');
     assert.ok(html.includes('<!DOCTYPE html>'));
   });
@@ -308,7 +242,7 @@ suite('SvgContent - Method - getHtmlWrappedSvg', () => {
       },
     ];
     content.setTables(tables);
-    const html = content.getHtmlWrappedSvg();
+    const html = content.getHtmlWrappedSvg('');
 
     assert.ok(html.includes('<table class="hcp-table">'), 'Should include the table element');
     assert.ok(html.includes('<th>名称</th>'), 'First row should be header cells');
@@ -318,7 +252,7 @@ suite('SvgContent - Method - getHtmlWrappedSvg', () => {
   test('should render the table caption when present', () => {
     const content = new SvgContent();
     content.setTables([{ caption: 'データ定義', rows: [{ cells: ['a'], depth: 0 }] }]);
-    const html = content.getHtmlWrappedSvg();
+    const html = content.getHtmlWrappedSvg('');
 
     assert.ok(html.includes('<caption>データ定義</caption>'), 'Should include the caption');
   });
@@ -336,7 +270,7 @@ suite('SvgContent - Method - getHtmlWrappedSvg', () => {
         ],
       },
     ]);
-    const html = content.getHtmlWrappedSvg();
+    const html = content.getHtmlWrappedSvg('');
 
     // depth 0 は字下げ無し、depth>0 は全角スペース×depth を前置(Excel貼付でも残る実文字)
     assert.ok(html.includes('<td>記録</td>'), 'Depth 0 cell should have no indentation');
@@ -348,7 +282,7 @@ suite('SvgContent - Method - getHtmlWrappedSvg', () => {
   test('should escape HTML special characters in cells', () => {
     const content = new SvgContent();
     content.setTables([{ caption: '', rows: [{ cells: ['<b> & "x"'], depth: 0 }] }]);
-    const html = content.getHtmlWrappedSvg();
+    const html = content.getHtmlWrappedSvg('');
 
     assert.ok(html.includes('&lt;b&gt; &amp; &quot;x&quot;'), 'Should escape special characters');
     assert.ok(!html.includes('<b> & "x"'), 'Should not contain raw special characters');
@@ -357,7 +291,7 @@ suite('SvgContent - Method - getHtmlWrappedSvg', () => {
   test('should convert <br> in a cell to a real line break', () => {
     const content = new SvgContent();
     content.setTables([{ caption: '', rows: [{ cells: ['作業日時を記録<br>（年月日）'], depth: 0 }] }]);
-    const html = content.getHtmlWrappedSvg();
+    const html = content.getHtmlWrappedSvg('');
 
     assert.ok(html.includes('作業日時を記録<br>（年月日）'), 'Should keep <br> as a real line break');
   });
@@ -365,7 +299,7 @@ suite('SvgContent - Method - getHtmlWrappedSvg', () => {
   test('should accept <br/> and <br /> variants', () => {
     const content = new SvgContent();
     content.setTables([{ caption: '', rows: [{ cells: ['a<br/>b<br />c'], depth: 0 }] }]);
-    const html = content.getHtmlWrappedSvg();
+    const html = content.getHtmlWrappedSvg('');
 
     assert.ok(html.includes('a<br>b<br>c'), 'Should normalize <br/> and <br /> to <br>');
   });
@@ -373,7 +307,7 @@ suite('SvgContent - Method - getHtmlWrappedSvg', () => {
   test('should still escape other HTML around a <br>', () => {
     const content = new SvgContent();
     content.setTables([{ caption: '', rows: [{ cells: ['<b><br>x'], depth: 0 }] }]);
-    const html = content.getHtmlWrappedSvg();
+    const html = content.getHtmlWrappedSvg('');
 
     assert.ok(html.includes('&lt;b&gt;<br>x'), 'Should escape surrounding HTML but keep <br>');
     assert.ok(!html.includes('<b>'), 'Should not contain a raw <b> tag');
@@ -390,7 +324,7 @@ suite('SvgContent - Method - getHtmlWrappedSvg', () => {
         ],
       },
     ]);
-    const html = content.getHtmlWrappedSvg();
+    const html = content.getHtmlWrappedSvg('');
 
     assert.ok(
       html.includes('前<ins class="hcp-deco-ins">追加</ins>中<del class="hcp-deco-del">削除</del>後'),
@@ -406,7 +340,7 @@ suite('SvgContent - Method - getHtmlWrappedSvg', () => {
   test('should render sequential decorations in a table cell', () => {
     const content = new SvgContent();
     content.setTables([{ caption: '', rows: [{ cells: ['<del>旧</del><ins>新</ins>'], depth: 0 }] }]);
-    const html = content.getHtmlWrappedSvg();
+    const html = content.getHtmlWrappedSvg('');
 
     assert.ok(
       html.includes('<th><del class="hcp-deco-del">旧</del><ins class="hcp-deco-ins">新</ins></th>'),
@@ -417,7 +351,7 @@ suite('SvgContent - Method - getHtmlWrappedSvg', () => {
   test('should keep escaping HTML special characters inside table cell decorations', () => {
     const content = new SvgContent();
     content.setTables([{ caption: '', rows: [{ cells: ['<ins><b> & "x"</ins>'], depth: 0 }] }]);
-    const html = content.getHtmlWrappedSvg();
+    const html = content.getHtmlWrappedSvg('');
 
     assert.ok(
       html.includes('<ins class="hcp-deco-ins">&lt;b&gt; &amp; &quot;x&quot;</ins>'),
@@ -429,7 +363,7 @@ suite('SvgContent - Method - getHtmlWrappedSvg', () => {
   test('should combine table cell decorations with <br> line breaks', () => {
     const content = new SvgContent();
     content.setTables([{ caption: '', rows: [{ cells: ['a<ins>b</ins><br><del>c</del>d'], depth: 0 }] }]);
-    const html = content.getHtmlWrappedSvg();
+    const html = content.getHtmlWrappedSvg('');
 
     assert.ok(
       html.includes('a<ins class="hcp-deco-ins">b</ins><br><del class="hcp-deco-del">c</del>d'),
@@ -440,7 +374,7 @@ suite('SvgContent - Method - getHtmlWrappedSvg', () => {
   test('should show escaped raw table cell text with error style for invalid decorations', () => {
     const content = new SvgContent();
     content.setTables([{ caption: '', rows: [{ cells: ['<ins>a<del>b</del>c</ins>'], depth: 0 }] }]);
-    const html = content.getHtmlWrappedSvg();
+    const html = content.getHtmlWrappedSvg('');
 
     assert.ok(html.includes('class="hcp-deco-error"'), 'Should mark invalid notation as an error');
     assert.ok(
@@ -460,7 +394,7 @@ suite('SvgContent - Method - getHtmlWrappedSvg', () => {
         ],
       },
     ]);
-    const html = content.getHtmlWrappedSvg();
+    const html = content.getHtmlWrappedSvg('');
 
     assert.ok(
       html.includes('<span class="hcp-deco-error">&lt;ins&gt;ループカウンタ</span>'),
@@ -480,7 +414,7 @@ suite('SvgContent - Method - getHtmlWrappedSvg', () => {
   test('should show escaped raw table cell text for an unclosed decoration tag', () => {
     const content = new SvgContent();
     content.setTables([{ caption: '', rows: [{ cells: ['before<del>after'], depth: 0 }] }]);
-    const html = content.getHtmlWrappedSvg();
+    const html = content.getHtmlWrappedSvg('');
 
     assert.ok(html.includes('class="hcp-deco-error"'), 'Should mark unclosed notation as an error');
     assert.ok(html.includes('before&lt;del&gt;after'), 'Should show escaped raw text');
@@ -490,7 +424,7 @@ suite('SvgContent - Method - getHtmlWrappedSvg', () => {
   test('should not render a table element when no tables set', () => {
     const content = new SvgContent();
     content.setSvgContent('<svg></svg>');
-    const html = content.getHtmlWrappedSvg();
+    const html = content.getHtmlWrappedSvg('');
 
     assert.ok(!html.includes('<table'), 'Should not include any table element');
   });
@@ -498,7 +432,7 @@ suite('SvgContent - Method - getHtmlWrappedSvg', () => {
   test('should include split-container, svgPane and svgContainer in the layout', () => {
     const content = new SvgContent();
     content.setSvgContent('<svg></svg>');
-    const html = content.getHtmlWrappedSvg();
+    const html = content.getHtmlWrappedSvg('');
 
     assert.ok(html.includes('split-container'), 'Should include split-container');
     assert.ok(html.includes('id="svgPane"'), 'Should include svgPane');
@@ -508,7 +442,7 @@ suite('SvgContent - Method - getHtmlWrappedSvg', () => {
   test('should hide table-pane and splitter when no tables are set', () => {
     const content = new SvgContent();
     content.setSvgContent('<svg></svg>');
-    const html = content.getHtmlWrappedSvg();
+    const html = content.getHtmlWrappedSvg('');
 
     assert.ok(html.includes('id="tablePane"'), 'Should include tablePane element');
     assert.ok(html.includes('id="splitter"'), 'Should include splitter element');
@@ -522,7 +456,7 @@ suite('SvgContent - Method - getHtmlWrappedSvg', () => {
   test('should show table-pane and splitter when tables are set', () => {
     const content = new SvgContent();
     content.setTables([{ caption: '', rows: [{ cells: ['A'], depth: 0 }] }]);
-    const html = content.getHtmlWrappedSvg();
+    const html = content.getHtmlWrappedSvg('');
 
     const tablePaneMatch = html.match(/id="tablePane"[^>]*style="([^"]*)"/);
     const splitterMatch = html.match(/id="splitter"[^>]*style="([^"]*)"/);
@@ -531,33 +465,10 @@ suite('SvgContent - Method - getHtmlWrappedSvg', () => {
     assert.ok(!splitterMatch || !splitterMatch[1].includes('display:none'), 'splitter should be visible');
   });
 
-  test('should attach zoom wheel listener to svgPane, not document', () => {
-    const content = new SvgContent();
-    content.setSvgContent('');
-    const html = content.getHtmlWrappedSvg();
-
-    assert.ok(html.includes("svgPane.addEventListener('wheel'"), 'Zoom should be bound to svgPane');
-    assert.ok(!html.includes("document.addEventListener('wheel'"), 'Zoom should not be bound to document');
-  });
-
-  test('should persist and restore preview scroll positions through webview state', () => {
-    const content = new SvgContent();
-    content.setSvgContent('');
-    const html = content.getHtmlWrappedSvg();
-
-    assert.ok(html.includes('vscode.getState()'), 'Should read previous webview state');
-    assert.ok(html.includes('vscode.setState({'), 'Should save webview state');
-    assert.ok(html.includes('scroll: {'), 'Should save scroll positions');
-    assert.ok(html.includes('restoreScrollPosition(svgPane'), 'Should restore SVG pane scroll');
-    assert.ok(html.includes('restoreScrollPosition(tablePane'), 'Should restore table pane scroll');
-    assert.ok(html.includes("svgPane.addEventListener('scroll'"), 'Should track SVG pane scroll');
-    assert.ok(html.includes("tablePane.addEventListener('scroll'"), 'Should track table pane scroll');
-  });
-
   test('should include row-resize cursor for the splitter drag handler', () => {
     const content = new SvgContent();
     content.setSvgContent('');
-    const html = content.getHtmlWrappedSvg();
+    const html = content.getHtmlWrappedSvg('');
 
     assert.ok(html.includes('row-resize'), 'Splitter drag should use row-resize cursor');
   });

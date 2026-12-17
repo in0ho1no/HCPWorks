@@ -1,6 +1,7 @@
 import * as assert from 'assert';
 import { SvgFigureLines } from '../../render/svg_figure_line';
 import { SvgFigureDefine } from '../../render/svg_figure_define';
+import { DiagramDefine } from '../../render/render_define';
 
 suite('SvgFigureLines - Method - svgLine', () => {
   test('should include correct x1 y1 x2 y2 attributes', () => {
@@ -314,5 +315,36 @@ suite('SvgFigureLines - Regression - arrow output unchanged after helper extract
       `<path d="M 10 20 L ${10 + arrowHead} ${20 - half} M 10 20 L ${10 + arrowHead} ${20 + half}" ` +
       `stroke="#FF0000" fill="#FF0000" />${SvgFigureDefine.LINE_BREAK}`;
     assert.strictEqual(result, expected);
+  });
+});
+
+suite('SvgFigureLines - Method - wireSegmentGroup', () => {
+  test('should wrap the figure with its wire id and both end points', () => {
+    const inner = SvgFigureLines.drawLineH(10, 20, 30, 'FF0000');
+
+    const result = SvgFigureLines.wireSegmentGroup(3, 10, 20, 40, 20, inner);
+
+    assert.ok(
+      result.startsWith(`<g class="${DiagramDefine.WIRE_CLASS}" data-wire="3" data-seg="10,20,40,20">`),
+      `the group should carry the wire id and the segment: ${result}`
+    );
+    assert.ok(result.includes(inner), 'the wrapped figure should be kept as is');
+    assert.ok(result.trimEnd().endsWith('</g>'), 'the group should be closed');
+  });
+
+  test('should carry the span and the height of each jump arc', () => {
+    const jumps = [{ startX: 16, endX: 24 }, { startX: 30, endX: 48 }];
+    const inner = SvgFigureLines.drawLineHWithJumps(10, 20, 50, jumps, 'FF0000');
+
+    const result = SvgFigureLines.wireSegmentGroup(3, 10, 20, 60, 20, inner, jumps);
+
+    const height = DiagramDefine.JUMP_RADIUS;
+    assert.ok(
+      result.startsWith(
+        `<g class="${DiagramDefine.WIRE_CLASS}" data-wire="3" data-seg="10,20,60,20" ` +
+        `data-jumps="16,24,${height};30,48,${height}">`
+      ),
+      `the group should carry the jump spans: ${result}`
+    );
   });
 });

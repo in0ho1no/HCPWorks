@@ -4,6 +4,7 @@ node_modules/**
 out/**
 resources/images/*
 resources/videos/*
+scripts/**
 src/**
 test-results/**
 .gitignore

@@ -1,0 +1,62 @@
+name: 作業
+description: 利用者から見える動きを変えない作業(リファクタ、テスト、ドキュメント、CI、依存の更新など)を起票します
+title: "[Task]: "
+labels: ["task"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        利用者から見える動きが変わる場合は、「バグ報告」または「機能要望」で起票してください。
+
+  - type: dropdown
+    id: kind
+    attributes:
+      label: 種別
+      options:
+        - リファクタ
+        - テスト
+        - ドキュメント
+        - CI・ワークフロー
+        - 依存パッケージの更新
+        - リリース
+        - 開発環境・設定
+        - その他
+    validations:
+      required: true
+
+  - type: textarea
+    id: purpose
+    attributes:
+      label: 目的
+      description: なぜ行うかを記述してください。
+    validations:
+      required: true
+
+  - type: textarea
+    id: work
+    attributes:
+      label: 作業内容
+      description: 何を行うかを記述してください。対象のファイルやフォルダが決まっていれば、あわせて記入してください。
+    validations:
+      required: true
+
+  - type: textarea
+    id: done
+    attributes:
+      label: 完了条件
+      description: 何ができたら完了とするかを記述してください。
+      placeholder: |
+        - [ ] ...
+        - [ ] ...
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 確認事項
+      options:
+        - label: 既存のIssueを検索し、重複がないことを確認しました
+          required: true
+        - label: トークン・パスワード等の機密情報を含む場合は伏字化しました
+          required: true

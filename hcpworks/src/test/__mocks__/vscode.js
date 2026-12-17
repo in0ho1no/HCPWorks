@@ -37,6 +37,19 @@ exports.workspace = {
   onDidOpenTextDocument: () => ({ dispose: () => undefined }),
   onDidSaveTextDocument: () => ({ dispose: () => undefined }),
   onDidChangeConfiguration: () => ({ dispose: () => undefined }),
+  createFileSystemWatcher: () => ({
+    onDidChange: () => ({ dispose: () => undefined }),
+    onDidCreate: () => ({ dispose: () => undefined }),
+    onDidDelete: () => ({ dispose: () => undefined }),
+    dispose: () => undefined,
+  }),
+};
+exports.RelativePattern = class RelativePattern {
+  constructor(base, pattern) {
+    this.baseUri = typeof base === 'string' ? exports.Uri.file(base) : base;
+    this.base = this.baseUri.fsPath;
+    this.pattern = pattern;
+  }
 };
 exports.commands = {
   executeCommand: () => Promise.resolve(undefined),
@@ -57,6 +70,17 @@ exports.EventEmitter = class EventEmitter {
   }
   dispose() {
     this._listeners = [];
+  }
+};
+exports.TreeItemCollapsibleState = {
+  None: 0,
+  Collapsed: 1,
+  Expanded: 2,
+};
+exports.TreeItem = class TreeItem {
+  constructor(label, collapsibleState) {
+    this.label = label;
+    this.collapsibleState = collapsibleState;
   }
 };
 exports.FoldingRange = class FoldingRange {

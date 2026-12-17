@@ -37,11 +37,20 @@ body:
     validations:
       required: true
 
+  - type: textarea
+    id: hcp-source
+    attributes:
+      label: 再現できる .hcp の記述
+      description: 図の表示に関わる不具合では、現象が起きる記述をできるだけ短くして貼り付けてください。
+      render: text
+    validations:
+      required: false
+
   - type: input
     id: version
     attributes:
-      label: バージョン
-      description: 使用しているバージョン(わかる場合)を記入してください。
+      label: HCPWorks のバージョン(わかる場合)
+      description: 拡張機能の一覧で確認できます。
       placeholder: 例) 1.0.0
     validations:
       required: false
@@ -58,12 +67,20 @@ body:
     validations:
       required: true
 
+  - type: input
+    id: vscode
+    attributes:
+      label: VS Code の環境
+      description: VS Code のバージョンと、リモート接続(WSL、Dev Container、SSH)を使っている場合はその種類を記入してください。
+      placeholder: 例) 1.125.0、Dev Container
+    validations:
+      required: false
+
   - type: textarea
     id: logs
     attributes:
       label: ログ・スクリーンショット
-      description: 関連するログやスクリーンショットがあれば貼り付けてください。
-      render: shell
+      description: 関連するログやスクリーンショットがあれば貼り付けてください。画像はドラッグ&ドロップで添付できます。
     validations:
       required: false
 
@@ -73,4 +90,8 @@ body:
       label: 確認事項
       options:
         - label: 既存のIssueを検索し、重複がないことを確認しました
+          required: true
+        - label: トークン・パスワード等の機密情報を含む場合は伏字化しました
+          required: true
+        - label: 貼り付けた .hcp や画像に、公開できない情報が含まれていないことを確認しました
           required: true
