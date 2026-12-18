@@ -307,7 +307,7 @@
     "@vscode/test-electron": "^3.1.0",
     "@vscode/vsce": "^4.1.1",
     "eslint": "^10.16.0",
-    "jsdom": "^31.1.0",
+    "jsdom": "^31.2.0",
     "ts-loader": "^9.6.2",
     "typescript": "^6.0.3",
     "webpack": "^5.113.0",
