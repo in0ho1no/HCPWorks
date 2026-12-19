@@ -289,11 +289,8 @@
     "@azure/identity": {
       "@azure/msal-node": "^7.1.0"
     },
-    "mocha": {
-      "diff": "^8.0.3"
-    },
-    "minimatch": "^11.0.1",
-    "glob": "^14.0.2"
+    "minimatch": "^11.0.10",
+    "glob": "^14.0.7"
   },
   "devDependencies": {
     "@types/encoding-japanese": "^2.4.0",
