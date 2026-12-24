@@ -1,234 +1,234 @@
-# Change Log
+# 変更履歴
 
-All notable changes to the "hcpworks" extension will be documented in this file.
+拡張機能「hcpworks」の主な変更を、このファイルに記録します。
 
 ## [Unreleased]
 
-Patch
+パッチ
 
-- Fixed saving the preview as PNG, WebP, or JPEG waiting 10 seconds and then failing with "Image export timed out." when the preview was redrawn during the save
-    - It now fails at once with a message asking to try again
+- PNG / WebP / JPEG での保存中にプレビューが描き直されると、10 秒待たされたあとに「Image export timed out.」で失敗する不具合を修正
+    - 待たせずにすぐ失敗とし、もう一度試すよう促すメッセージを表示するようにした
 
 ## [0.1.6]
 
-Patch
+パッチ
 
-- vulnerability fix
-    - Updated dependencies (@azure/msal-node, diff, minimatch, glob, semver, etc.)
-- Fixed the preview and exported images showing the wrong module after saving a different file containing a module with the same name
-- Fixed clicking the "モジュールが存在しません。" notice in the module list opening an empty preview
-    - The notice is now shown as a message of the module list view, not as an item in the list
-- The module list now follows the active editor even when its file cannot be read (for example, a file deleted from disk), and lists the modules again once the file is back
-- Fixed "Refresh Preview" doing nothing while the module list shows a different file from the previewed module
-    - It now rereads only the previewed module from its file and leaves the module list as it is
-- Clicking a module in the module list now draws its latest content in the file, even when the list has not caught up with a change made outside the editor
-    - If the module or the file is gone, a warning is shown and the preview is left as it is
-- Saving a file no longer switches the module list to that file unless the list is already showing it (for example, Save All, or an auto-save that finishes after moving to another editor)
-- The preview and the module list now follow changes written to the file outside the editor (for example, switching branches in Git), not only saves in the editor
-    - Unsaved edits still do not update them
-- Hovering over a wire line in the preview now thickens that wire from end to end
-    - The wire nearest to the pointer is picked, so there is no need to point exactly at a 1-pixel line
-    - The traced wire stays highlighted while the pointer crosses other wires; wires drawn on top of each other along the same line are highlighted together
-    - Exported and copied images are not affected
-- Clicking a wire line in the preview now keeps it highlighted after the pointer leaves
-    - Clicking another wire moves the highlight to it, and clicking a place without wires clears it
-    - Other wires are still highlighted on hover, and double-clicking (zoom reset) does not change the kept highlight
-    - The kept highlight is cleared when the content of the preview changes; exported and copied images are not affected
+- 脆弱性への対応
+    - 依存パッケージを更新（@azure/msal-node、diff、minimatch、glob、semver など）
+- 同じ名前のモジュールを含む別のファイルを保存すると、プレビューと保存画像が別のモジュールの内容になる不具合を修正
+- モジュール一覧の「モジュールが存在しません。」をクリックすると、空のプレビューが開く不具合を修正
+    - この案内は、一覧の項目ではなく、モジュール一覧ビューのメッセージとして表示するようにした
+- アクティブなエディタのファイルを読めないとき（ディスクから削除されたファイルなど）も、モジュール一覧がそのエディタに追従するようにした。ファイルが元に戻ると、モジュールを再び一覧表示する
+- モジュール一覧がプレビュー中のモジュールとは別のファイルを表示していると、「Refresh Preview」が何もしない不具合を修正
+    - プレビュー中のモジュールだけをファイルから読み直し、モジュール一覧は変えないようにした
+- モジュール一覧でモジュールをクリックしたとき、エディタの外での変更が一覧にまだ反映されていなくても、ファイルの最新の内容を描画するようにした
+    - モジュールやファイルが無くなっている場合は警告を表示し、プレビューは変えない
+- モジュール一覧に表示中のファイル以外を保存しても、一覧をそのファイルへ切り替えないようにした（すべて保存や、別のエディタへ移ったあとに終わる自動保存など）
+- エディタでの保存だけでなく、エディタの外でのファイルの書き換え（Git でのブランチの切り替えなど）にも、プレビューとモジュール一覧が追従するようにした
+    - 未保存の編集では、これまでどおり更新しない
+- プレビューの接続線にマウスを重ねると、その線を端から端まで太く表示するようにした
+    - ポインタに最も近い線を選ぶため、1 ピクセルの線を正確に指す必要はない
+    - 追っている線の強調は、ポインタがほかの線を横切っても保たれる。同じ直線上に重なっている線は、まとめて強調する
+    - 保存・コピーする画像には影響しない
+- プレビューの接続線をクリックすると、マウスを離しても強調が残るようにした
+    - 別の線をクリックすると強調がその線へ移り、線の無い場所をクリックすると解除される
+    - 固定している間も、マウスを重ねたほかの線は強調される。ダブルクリック（ズームのリセット）では、固定した強調は変わらない
+    - 固定した強調は、プレビューの内容が変わると解除される。保存・コピーする画像には影響しない
 
 ## [0.1.5]
 
-Patch
+パッチ
 
-- vulnerability fix
-    - Updated dependencies (fast-uri, etc.)
-- No change to the behavior of the extension itself
+- 脆弱性への対応
+    - 依存パッケージを更新（fast-uri など）
+- 拡張機能自体の動作に変更はない
 
 ## [0.1.4]
 
-Patch
+パッチ
 
-- Fixed the image save path being truncated at the first dot found anywhere in the source file path
-    - A `.hcp` file under a directory whose name contains a dot (e.g. `my.project/`) was saved outside of its own folder
-    - A file name containing a dot (e.g. `foo.v2.hcp`) lost everything after that dot, so `foo.v1.hcp` and `foo.v2.hcp` overwrote each other's output
-- Limited the rasterized image size so a large chart no longer exports as a blank image
-    - The longer side is capped at 8192 pixels; the 2x scale is reduced only when it would exceed that
-    - A chart of roughly 150 process lines or more was already large enough to hit the canvas limit
-- Added a toolbar at the top of the preview with "Reset View" and "Copy Image"
-    - Reset View restores the zoom to 100% and scrolls back to the top-left, as a way out of being lost while zoomed in
-    - Copy Image copies the chart to the clipboard as a PNG, so it can be pasted straight into another application
-    - The copied image follows the same 8192 pixel limit as the exported image
-    - Double-clicking the chart still resets the zoom only, leaving the scroll position untouched
-    - "HCPWorks: Reset Preview Zoom and Position" is still available from the Command Palette
-- The preview now remembers the zoom, the scroll position, and the table pane height
-    - The state is kept per module (source file + module name), so switching modules no longer applies the view of the previous one
-    - Restored values are clamped to the current window, so a pane height saved in a larger window no longer fills the preview
-    - The 20 most recently viewed modules are kept; older ones are dropped
-    - The state lives as long as the preview panel does; closing the panel discards it
-    - Use Reset View in the toolbar to get back to the whole chart when a restored zoom leaves you lost
-- Added `\#` as an escape for the comment marker, so a `#` can now be used as a literal character
-    - `#` still starts a comment that runs to the end of the line, which previously made text such as `\mod C#で実装する` lose everything after the `#`
-    - Works the same way in process lines, data lines, `\kind` / `\scope` values, and `\table` captions and cells
-- A trailing comment on a `\module` line is no longer taken as part of the module name
-    - `\module foo # note` was listed as `foo # note` in the module list and used as-is in the exported image file name
-- The preview now refreshes immediately when a header display setting (`hcpworks.headerDisplay.showName` / `showScope` / `showKind`) is changed
-    - Previously the new setting was not applied until the file was saved or the preview was refreshed manually
+- 画像の保存先のパスが、元ファイルのパスの中で最初に現れるドットの位置で切れてしまう不具合を修正
+    - 名前にドットを含むディレクトリ（例: `my.project/`）の下にある `.hcp` ファイルの画像が、そのフォルダの外に保存されていた
+    - ファイル名にドットを含む場合（例: `foo.v2.hcp`）、そのドット以降が失われるため、`foo.v1.hcp` と `foo.v2.hcp` が互いの出力を上書きしていた
+- 大きなチャートが空の画像で保存されないように、ラスタライズする画像の大きさに上限を設けた
+    - 長辺の上限は 8192 ピクセル。2 倍の倍率は、上限を超える場合にだけ下げる
+    - 処理部がおよそ 150 行以上のチャートは、すでに canvas の上限に達する大きさだった
+- プレビューの上部に、「Reset View」と「Copy Image」を備えたツールバーを追加
+    - Reset View は、拡大率を 100% に戻して左上までスクロールする。拡大中に位置を見失ったときに元へ戻れる
+    - Copy Image は、チャートを PNG としてクリップボードへコピーする。ほかのアプリケーションへそのまま貼り付けられる
+    - コピーする画像にも、保存する画像と同じ 8192 ピクセルの上限が適用される
+    - チャートのダブルクリックは、これまでどおりズームだけをリセットし、スクロール位置は変えない
+    - 「HCPWorks: Reset Preview Zoom and Position」は、引き続きコマンドパレットから使える
+- プレビューの拡大率・スクロール位置・表領域の高さを記憶するようにした
+    - モジュールごと（元ファイル + モジュール名）に記憶するため、モジュールを切り替えても、前のモジュールの表示状態が適用されなくなった
+    - 復元する値は現在のウィンドウに収まるように調整するため、大きなウィンドウで記憶した表領域の高さがプレビューを埋め尽くすことはない
+    - 直近に表示した 20 モジュールまでを記憶し、それより古いものは破棄する
+    - 記憶が残るのはプレビューパネルを開いている間で、パネルを閉じると破棄される
+    - 復元された拡大率で位置を見失ったときは、ツールバーの Reset View でチャート全体の表示に戻せる
+- コメント記号のエスケープとして `\#` を追加し、`#` を文字として使えるようにした
+    - `#` は、これまでどおり行末までのコメントを開始する。そのため従来は、`\mod C#で実装する` のような文で `#` 以降がすべて失われていた
+    - 処理部の行、データ部の行、`\kind` / `\scope` の値、`\table` のキャプションとセルで同じように使える
+- `\module` 行の行末コメントを、モジュール名の一部として扱わないようにした
+    - これまで `\module foo # note` は、モジュール一覧に `foo # note` と表示され、保存する画像のファイル名にもそのまま使われていた
+- ヘッダー表示の設定（`hcpworks.headerDisplay.showName` / `showScope` / `showKind`）を変更すると、プレビューをすぐに更新するようにした
+    - これまでは、ファイルを保存するか、プレビューを手動で更新するまで、新しい設定が反映されなかった
 
 ## [0.1.3]
 
-Patch
+パッチ
 
-- vulnerability fix
-    - Updated dependencies (brace-expansion, fast-uri, linkify-it, etc.)
-    - Removed the fast-uri version override since the fixed version is now provided upstream
-- update icon images (file icon / preview icon)
+- 脆弱性への対応
+    - 依存パッケージを更新（brace-expansion、fast-uri、linkify-it など）
+    - 修正済みのバージョンが上流から提供されるようになったため、fast-uri のバージョンの上書き指定を削除
+- アイコン画像を更新（ファイルアイコン / プレビューアイコン）
 
 ## [0.1.2]
 
-Minor
+マイナー
 
-- Improved readability of wire lines between the process and data sections
-    - Vertical wire lines share the same X coordinate when their Y ranges do not overlap, compressing the chart width
-    - Horizontal wire lines jump over crossing vertical lines with small arcs (Visio-style line jumps)
-    - A wire entering the data section is routed to the right of any wire leaving a process at the same height, so an incoming line never overlaps an outgoing line
-    - Vertical wire lines are drawn before horizontal ones, so jump arcs are always painted above the vertical lines they cross
-- Changed the default wire color table to an Okabe-Ito based palette
-    - Avoids pure black (indistinguishable from structural lines) and low-contrast colors on white backgrounds (pure yellow/green/turquoise), and is friendly to color vision deficiency
-- The preview tab now shows the source file and module (`fileName - moduleName`, extension omitted) instead of the fixed "HCP Preview" title, and uses a dedicated preview icon
+- 処理部とデータ部を結ぶ接続線を見やすくした
+    - 縦の接続線は、Y 方向の範囲が重ならなければ同じ X 座標を共有し、チャートの幅を抑える
+    - 横の接続線は、交差する縦線を小さな弧で飛び越える（Visio 風のラインジャンプ）
+    - データ部に入る線は、同じ高さで処理から出る線よりも右側を通すため、入る線と出る線が重ならない
+    - 縦の接続線を横の接続線より先に描くため、飛び越える弧は、常に交差する縦線の上に描かれる
+- 接続線の色一覧の既定値を、Okabe-Ito をもとにした配色に変更
+    - 構造を表す線と見分けがつかない純粋な黒と、白い背景で見えにくい色（純粋な黄・緑・ターコイズ）を避け、色覚の多様性にも配慮した
+- プレビューのタブに、固定の「HCP Preview」ではなく、元ファイルとモジュールの名前（`fileName - moduleName`、拡張子は省略）を表示し、専用のプレビューアイコンを使うようにした
 
 ## [0.1.1]
 
-Patch
+パッチ
 
-- Preserve the preview scroll position as much as possible when the preview refreshes after saving a file
-- Added new types for automatic bracket pair completion (automatic insertion of closing brackets) and automatic wrapping:
-    - Half-width: `<>`
-    - Full-width: `＜＞`
+- ファイルの保存後にプレビューが更新されるとき、スクロール位置をできるだけ保つようにした
+- 括弧の自動補完（閉じ括弧の自動挿入）と自動囲みの対象に、次の種類を追加
+    - 半角: `<>`
+    - 全角: `＜＞`
 
 ## [0.1.0]
 
-- Apply HCPWorks file icon to `.hcp` files while the extension is enabled
-- Auto-closing and auto-surrounding bracket pairs are now supported in `.hcp` files without any user configuration
-    - Half-width: `()` `[]` `{}` `""` `''` ` `` `
-    - Full-width: `（）` `［］` `｛｝`
-    - Japanese: `「」` `『』` `【】` `《》` `〈〉` `〔〕` `〖〗` `〘〙`
+- 拡張機能が有効な間、`.hcp` ファイルに HCPWorks のファイルアイコンを適用
+- `.hcp` ファイルで、利用者が設定しなくても、括弧の自動補完と自動囲みが働くようにした
+    - 半角: `()` `[]` `{}` `""` `''` ` `` `
+    - 全角: `（）` `［］` `｛｝`
+    - 日本語: `「」` `『』` `【】` `《》` `〈〉` `〔〕` `〖〗` `〘〙`
 - `.hcp` ファイルで `\module` および `\table` による折り畳み（コードフォールディング）をサポート
     - `\module`: 次の `\module` が来るまでの範囲を折り畳む
     - `\table`: 空行・`\data`・次の `\table`・`\module` のいずれかが来るまでの範囲を折り畳む
 
 ## [0.0.14]
 
-- Data name matching now ignores `<ins>` / `<del>` decoration tags
-    - `\data <ins>counter</ins>` and `\out counter` are treated as the same data name
-    - Applied consistently to duplicate removal in data definitions, merge of process I/O data, and process-data wire connection matching
+- データ名の照合で、`<ins>` / `<del>` の装飾タグを無視するようにした
+    - `\data <ins>counter</ins>` と `\out counter` を同じデータ名として扱う
+    - データ定義の重複除去、処理の入出力データの統合、処理とデータを結ぶ接続線の照合に、同じように適用する
 
 ## [0.0.13]
 
-- Preview no longer steals focus when opened from the module list
+- モジュール一覧からプレビューを開いたときに、フォーカスを奪わないようにした
 
-- Display `\table` and the diagram in vertically split panes that can be scrolled independently.
-    - Allow the splitter between the table pane and the SVG pane to be dragged to resize their heights.
-    - If there is no table, display only the diagram at full size as before.
-    - Enable zooming with Ctrl+Wheel only in the SVG pane, without interfering with scrolling in the table pane.
+- `\table` と図を上下に分割した領域に表示し、それぞれ独立してスクロールできるようにした
+    - 表領域と SVG 領域の間の仕切りをドラッグして、高さを変えられる
+    - 表が無い場合は、これまでどおり図だけを全体に表示する
+    - Ctrl + ホイールでのズームは SVG 領域でだけ働き、表領域のスクロールを妨げない
 
-- Supports `<ins>` / `<del>` text decoration inside `\table` cells
-    - Cell text remains HTML-escaped except for supported decoration tags and `<br>` line breaks
-    - Decorated ranges use a high-contrast text color for readability on highlighted backgrounds
-    - Invalid nested or unmatched decoration tags are shown with the same error highlight as chart text
+- `\table` のセル内で、`<ins>` / `<del>` による文字列装飾をサポート
+    - セルの文字列は、対応する装飾タグと改行の `<br>` を除き、これまでどおり HTML エスケープする
+    - 装飾した範囲は、背景色の上でも読みやすいように、コントラストの高い文字色で表示する
+    - 装飾タグの不正な入れ子や、対になっていない装飾タグは、チャートの文字列と同じエラーの強調で表示する
 
-- Lines entirely wrapped in parentheses (half-width `(...)` or full-width `（...）`) are now rendered as grey supplementary annotations instead of being silently ignored
-    - Applies to any process line whose trimmed content starts with `(` / `（` and ends with `)` / `）`
-    - Displayed in italic grey text; no shape is drawn — a pass-through vertical line replaces the circle so the flow line remains unbroken
-    - Indent level is respected: if the supplementary line is at a sub-level, its X position follows the same level shift as other elements
-    - An endpoint marker is drawn when the supplementary line is the last element at its level
-- `\data (...)` / `\data （...）` is rendered in the data column as grey supplementary text
-    - Useful for noting referenced data or side-effects that are not formal inputs/outputs
+- 行全体を括弧（半角の `(...)` または全角の `（...）`）で囲んだ場合、無視せずにグレーの補足情報として表示するようにした
+    - 前後の空白を除いた内容が `(` / `（` で始まり `)` / `）` で終わる、処理部のすべての行に適用する
+    - グレーの斜体で表示する。図形は描かず、丸の代わりに通過する垂直線を描くため、流れ線は途切れない
+    - インデントのレベルに従う。補足情報の行が下位のレベルにある場合、X 座標はほかの要素と同じようにレベルの分だけずれる
+    - 補足情報の行がそのレベルの最後の要素である場合は、終端の記号を描く
+- `\data (...)` / `\data （...）` を、データ部にグレーの補足情報として表示するようにした
+    - 正式な入出力ではない参照データや副作用を書き留めるのに使える
 
-- Add VSCode settings to control visibility of `Name`, `scope`, and `kind` fields in chart preview/export
-    - `hcpworks.headerDisplay.showName` (default: true) — toggle the `Name:` header
-    - `hcpworks.headerDisplay.showScope` (default: true) — toggle the `scope:` line
-    - `hcpworks.headerDisplay.showKind` (default: true) — toggle the `kind:` line
-    - Settings are grouped under `headerDisplay` for extensibility (future fields such as Author or edit date use the same prefix)
+- チャートのプレビューと画像出力での `Name`、`scope`、`kind` の表示を切り替える VS Code の設定を追加
+    - `hcpworks.headerDisplay.showName`（既定値: true）: `Name:` の見出しの表示を切り替える
+    - `hcpworks.headerDisplay.showScope`（既定値: true）: `scope:` の行の表示を切り替える
+    - `hcpworks.headerDisplay.showKind`（既定値: true）: `kind:` の行の表示を切り替える
+    - 今後の拡張に備え、設定を `headerDisplay` の下にまとめた（作成者や編集日などの項目を追加する場合も、同じ接頭辞を使う）
 
 ## [0.0.12]
 
-- Supports multiple image formats on save (PNG / SVG / WebP / JPEG)
-    - A format picker is shown when saving; each option lists a short description
-    - PNG / WebP / JPEG are rasterized in the preview at 2x resolution (no extra dependencies; uses the webview canvas)
-    - SVG is saved as before (vector, lossless)
-    - File naming convention is now `<fileName>_<moduleName>.<extension>`
+- 保存時に、複数の画像形式（PNG / SVG / WebP / JPEG）を選べるようにした
+    - 保存時に形式の選択肢を表示し、それぞれに短い説明を付ける
+    - PNG / WebP / JPEG は、プレビュー内で 2 倍の解像度でラスタライズする（Webview の canvas を使い、依存パッケージは追加しない）
+    - SVG は、これまでどおり保存する（ベクター形式、劣化なし）
+    - ファイル名の付け方を `<fileName>_<moduleName>.<extension>` に変更
 
 ## [0.0.11]
 
-- Supports `<ins>` notation (insertion highlight)
-    - Highlights the range enclosed by `<ins>` and `</ins>` with a light-green background to indicate newly added or changed text
-    - Nested tags, a different tag mixed in, or unmatched open/close are shown as a notation error with a red background (applies to `<del>` as well)
-- Supports `<del>` notation (strikethrough)
-    - Draws a strikethrough over the range enclosed by `<del>` and `</del>`, and highlights it with a salmon-pink background
-- Supports `\drop` notation (discard of output data)
-    - Written like `\out` but neither connected to the data section nor drawn
-- Supports module metadata notation (`\kind`, `\scope`)
-    - Write them between `\module` and `\table`; values are free-form
-    - Shown below `Name:` as labeled lines (`scope: <value>` / `kind: <value>`, included in image output)
-- update `\table` notation (CSV-like tables)
-    - `<br>` in a cell becomes a line break (in-cell line break when pasted into Excel with formatting)
-- bug Fixed
-    - Arrow overlapped the trailing character when a text contained many consecutive half-width characters
-    - Text width is now accumulated directly in px per character type (instead of rounding to full-width units), matching the monospace font metrics
+- `<ins>` 記法（追加箇所の強調）をサポート
+    - `<ins>` と `</ins>` で囲んだ範囲の背景を薄い緑にして、新しく追加・変更した文字列であることを示す
+    - タグの入れ子、別のタグの混入、対になっていない開始・終了タグは、背景を赤にして記法エラーとして表示する（`<del>` も同じ）
+- `<del>` 記法（取り消し線）をサポート
+    - `<del>` と `</del>` で囲んだ範囲に取り消し線を引き、背景をサーモンピンクで強調する
+- `\drop` 記法（出力データの読み捨て）をサポート
+    - `\out` と同じように書くが、データ部と接続せず、描画もしない
+- モジュールのメタ情報の記法（`\kind`、`\scope`）をサポート
+    - `\module` と `\table` の間に書く。値は自由に記述できる
+    - `Name:` の下に、ラベル付きの行（`scope: <値>` / `kind: <値>`）として表示する。画像出力にも含まれる
+- `\table` 記法（CSV 形式の表）を更新
+    - セル内の `<br>` を改行として扱う（書式付きで Excel に貼り付けると、セル内改行になる）
+- 不具合の修正
+    - 半角文字が多く連続する文字列で、矢印が末尾の文字に重なっていた
+    - 文字列の幅を、全角単位に丸めず、文字の種類ごとにピクセル単位で直接積算するようにし、等幅フォントの寸法に合わせた
 
 ## [0.0.10]
 
-- Supports `\table` notation (CSV-like tables)
-    - Write it between `\module` and `\data`
-    - Consecutive commas are merged into a single separator
-    - Leading indentation expresses struct-member (parent-child) hierarchy
-    - Caption can be added with `\table <name>`
-    - Rendered in preview only (not included in image output)
+- `\table` 記法（CSV 形式の表）をサポート
+    - `\module` と `\data` の間に書く
+    - 連続するカンマは、1 つの区切りにまとめる
+    - 先頭のインデントで、構造体のメンバー（親子）の階層を表す
+    - `\table <名前>` でキャプションを付けられる
+    - プレビューにだけ表示する（画像出力には含まれない）
 
 ## [0.0.9]
 
-- vulnerability fix
+- 脆弱性への対応
 
 ## [0.0.8]
 
-- update Readme
-- Supports drawing level specification
-- Supports configuration to wire color table
+- README を更新
+- 描画レベルの指定をサポート
+- 接続線の色一覧の設定をサポート
 
 ## [0.0.7]
 
-- bux Fixed
-    - Syntax highlighting was disabled
-- update Readme
-- Supports configuration to background color
+- 不具合の修正
+    - シンタックスハイライトが無効になっていた
+- README を更新
+- 背景色の設定をサポート
 
 ## [0.0.6]
 
-- update icon image.
-- update menu contents. Save / Refresh
+- アイコン画像を更新
+- メニューの内容を更新（保存 / 更新）
 
 ## [0.0.5]
 
-- bux Fixed
-    - Garbled characters in SJIS
-- update Readme
+- 不具合の修正
+    - SJIS で文字化けしていた
+- README を更新
 
 ## [0.0.4]
 
-- bux Fixed
-    - Changes to module selection method.
-- update Readme
+- 不具合の修正
+    - モジュールの選択方法を変更
+- README を更新
 
 ## [0.0.3]
 
-- bux Fixed
-    - The data section overlaps the processing section.
-- prepare Documentation
+- 不具合の修正
+    - データ部が処理部に重なっていた
+- ドキュメントを整備
 
 ## [0.0.2]
 
-- Initial release
+- 初回リリース
 
 ## [0.0.1]
 
-- Work
-- Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
+- 作業中の版
+- このファイルの構成は [Keep a Changelog](http://keepachangelog.com/) を参照
