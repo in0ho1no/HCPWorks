@@ -282,7 +282,6 @@
     "test": "vscode-test",
     "test:unit": "npm run compile-tests && webpack --config-name webview && mocha --ui tdd --require src/test/__mocks__/setup.js 'out/test/**/*.test.js'",
     "prepare-readme": "cp ./README.md ../README.md",
-    "prepare-readme-en": "cp ./README.en.md ../README.en.md",
     "package-ext": "vsce package --no-yarn"
   },
   "overrides": {
