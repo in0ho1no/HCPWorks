@@ -3,8 +3,6 @@
 [![Release](https://img.shields.io/github/v/release/in0ho1no/HCPWorks)](https://github.com/in0ho1no/HCPWorks/releases)
 [![Known Vulnerabilities](https://snyk.io/test/github/in0ho1no/HCPWorks/badge.svg?targetFile=hcpworks/package.json)](https://snyk.io/test/github/in0ho1no/HCPWorks?targetFile=hcpworks/package.json)
 
-English version of README.md is <[here](README.en.md)>.
-
 # HCPWorks について
 
 HCPWorks は、HCP チャート形式の .hcp ファイルを VS Code 上で扱いやすくする拡張機能です。
@@ -144,14 +142,14 @@ VS Code の設定で HCPWorks を検索すると、次の項目を変更でき�
 bash ./39_release_check.sh
 ```
 
-[39_release_check.sh](./39_release_check.sh) は、既存のスクリプトを変更せずに次の順で実行します。
+[39_release_check.sh](https://github.com/in0ho1no/HCPWorks/blob/main/39_release_check.sh) は、既存のスクリプトを変更せずに次の順で実行します。
 
-1. [20_check_vulnerabilities.sh](./20_check_vulnerabilities.sh)
-1. [21_update.sh](./21_update.sh)
-1. [22_check_overrides.sh](./22_check_overrides.sh)
-1. [30_pre-test.sh](./30_pre-test.sh)
-1. [31_test.sh](./31_test.sh)
-1. [32_build.sh](./32_build.sh)
+1. [20_check_vulnerabilities.sh](https://github.com/in0ho1no/HCPWorks/blob/main/20_check_vulnerabilities.sh)
+1. [21_update.sh](https://github.com/in0ho1no/HCPWorks/blob/main/21_update.sh)
+1. [22_check_overrides.sh](https://github.com/in0ho1no/HCPWorks/blob/main/22_check_overrides.sh)
+1. [30_pre-test.sh](https://github.com/in0ho1no/HCPWorks/blob/main/30_pre-test.sh)
+1. [31_test.sh](https://github.com/in0ho1no/HCPWorks/blob/main/31_test.sh)
+1. [32_build.sh](https://github.com/in0ho1no/HCPWorks/blob/main/32_build.sh)
 
 途中のスクリプトが失敗した場合は、その終了コードで停止します。脆弱性チェックの修正確認は従来どおり表示され、修正をスキップした場合の動作も既存スクリプトに従います。依存関係やロックファイルが更新される場合があるため、実行後に差分を確認してください。
 

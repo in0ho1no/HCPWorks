@@ -24,7 +24,7 @@
 ### ドキュメントについて
 
 - READMEは、READMEに書いてある動きが変わるときに更新する
-  - 4ファイルある。`/README.md`・`/README.en.md`（GitHub表示用）と`/hcpworks/README.md`・`/hcpworks/README.en.md`（拡張機能パッケージ用）。内容は同一に保つこと
+  - 2ファイルある。`/README.md`（GitHub表示用）と`/hcpworks/README.md`（拡張機能パッケージ用）。内容は同一に保つこと
 - `/hcpworks/CHANGELOG.md`は、利用者に見える変更（機能追加、不具合の修正）のときに簡潔に追記する。詳細はREADMEに記載しているため
 - 利用者に見えない変更（テスト、リファクタ、CI、開発環境など）では、どちらも更新しない
 
