@@ -13,9 +13,9 @@ RUN apt-get update && \
     echo $TZ > /etc/timezone && \
     rm -rf /var/lib/apt/lists/*
 
-RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash && \
+RUN curl -fsSL https://deb.nodesource.com/setup_24.x | bash && \
     apt-get install -y nodejs && \
-    npm install -g npm@12.0.1 && \
+    npm install -g npm@12.2.3 && \
     npm install -g yo generator-code @vscode/vsce && \
     rm -rf /var/lib/apt/lists/*
 
