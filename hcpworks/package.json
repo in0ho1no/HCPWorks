@@ -284,6 +284,9 @@
     "prepare-readme": "cp ./README.md ../README.md",
     "package-ext": "vsce package --no-yarn"
   },
+  "allowScripts": {
+    "@vscode/vsce-sign": false
+  },
   "overrides": {
     "@azure/identity": {
       "@azure/msal-node": "^7.1.0"
