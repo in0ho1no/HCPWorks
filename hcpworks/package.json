@@ -288,7 +288,7 @@
     "@azure/identity": {
       "@azure/msal-node": "^7.1.0"
     },
-    "minimatch": "^11.0.10",
+    "minimatch": "^11.0.31",
     "glob": "^14.0.7"
   },
   "devDependencies": {
